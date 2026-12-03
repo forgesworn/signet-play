@@ -4,6 +4,8 @@ The Rust crate `decented-signet`: My Signet integration for a game install,
 platform-neutral. It names no game: the app id, display name and sign-in
 callback come from `SignetConfig`.
 
+**Needs:** Rust (it runs its own tokio runtime). Nostr relays and a My Signet persona for sign-in; a saved session resumes offline. No money.
+
 What it does:
 
 - **Sign-in** as a persona over NIP-46 (`nostrconnect://`, the My Signet App

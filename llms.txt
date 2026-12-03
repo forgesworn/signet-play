@@ -2,6 +2,8 @@
 
 > My Signet integration for Rust games with persona sign-in, runtime attestations, play permissions and invites.
 
+Needs: Rust (it runs its own tokio runtime). Nostr relays and a My Signet persona for sign-in; a saved session resumes offline. No money.
+
 ## Documentation
 
 - [Game integration](https://github.com/forgesworn/signet-play/blob/main/README.md): Source installation and application responsibilities.
