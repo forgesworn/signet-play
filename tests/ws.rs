@@ -21,13 +21,17 @@ const T: Duration = Duration::from_secs(10);
 
 /// Serve NIP-01 on 127.0.0.1, backed by `net`'s hub for [`RELAY`].
 fn serve(net: FakeNetwork, rt: &tokio::runtime::Runtime) -> String {
-    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     rt.spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
             let net = net.clone();
             tokio::spawn(async move {
-                let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else { return };
+                let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else {
+                    return;
+                };
                 let (mut sink, mut stream) = ws.split();
                 let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
                 tokio::spawn(async move {
@@ -41,17 +45,24 @@ fn serve(net: FakeNetwork, rt: &tokio::runtime::Runtime) -> String {
                 let mut subs: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
                 while let Some(Ok(msg)) = stream.next().await {
                     let Message::Text(text) = msg else { continue };
-                    let Ok(Value::Array(a)) = serde_json::from_str::<Value>(&text) else { continue };
+                    let Ok(Value::Array(a)) = serde_json::from_str::<Value>(&text) else {
+                        continue;
+                    };
                     match a.first().and_then(|v| v.as_str()) {
                         Some("EVENT") => {
-                            let Ok(ev) = serde_json::from_value::<nostr::Event>(a[1].clone()) else { continue };
+                            let Ok(ev) = serde_json::from_value::<nostr::Event>(a[1].clone())
+                            else {
+                                continue;
+                            };
                             let ok = net.hub(RELAY).publish(&ev);
                             let _ = out_tx.send(json!(["OK", ev.id.to_hex(), ok, ""]).to_string());
                         }
                         Some("REQ") => {
                             let id = a[1].as_str().unwrap_or("").to_string();
-                            let filters: Vec<Filter> =
-                                a[2..].iter().filter_map(|f| serde_json::from_value(f.clone()).ok()).collect();
+                            let filters: Vec<Filter> = a[2..]
+                                .iter()
+                                .filter_map(|f| serde_json::from_value(f.clone()).ok())
+                                .collect();
                             let mut sub = relay.subscribe(filters);
                             let tx = out_tx.clone();
                             let sid = id.clone();
@@ -102,11 +113,17 @@ fn full_sign_in_over_websockets() {
     let s = Signet::with_connector(cfg, Keys::generate(), Arc::new(WsConnector));
     let si = s.sign_in();
     // AwaitingApproval comes only once the relay carries our subscription.
-    assert_eq!(wait_for(T, "listening", || si.poll()), SignInEvent::AwaitingApproval);
+    assert_eq!(
+        wait_for(T, "listening", || si.poll()),
+        SignInEvent::AwaitingApproval
+    );
     assert!(net.hub(RELAY).open_subscriptions() > 1);
     signer.open_app_link(si.app_link());
     let events = drain_sign_in(&si, T);
-    assert!(matches!(events.last(), Some(SignInEvent::Attested { .. })), "{events:?}");
+    assert!(
+        matches!(events.last(), Some(SignInEvent::Attested { .. })),
+        "{events:?}"
+    );
     assert_eq!(s.persona(), Some(persona.public_key()));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -118,7 +135,9 @@ fn full_sign_in_over_websockets() {
 #[allow(clippy::result_large_err)]
 fn a_503_on_the_upgrade_is_reported_as_the_reason() {
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     rt.spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
@@ -135,8 +154,17 @@ fn a_503_on_the_upgrade_is_reported_as_the_reason() {
     });
     let set = WsConnector.connect(std::slice::from_ref(&url));
     let mut sub = set.subscribe(vec![Filter::new().kind(Kind::GiftWrap)]);
-    assert!(matches!(wait_for(T, "eose", || sub.try_recv()), RelayMsg::Eose));
-    let SubStatus::Down(reason) = sub.status() else { panic!("{:?}", sub.status()) };
-    assert_eq!(RelayFailure::from_down(&reason), RelayFailure::Http(503), "{reason}");
+    assert!(matches!(
+        wait_for(T, "eose", || sub.try_recv()),
+        RelayMsg::Eose
+    ));
+    let SubStatus::Down(reason) = sub.status() else {
+        panic!("{:?}", sub.status())
+    };
+    assert_eq!(
+        RelayFailure::from_down(&reason),
+        RelayFailure::Http(503),
+        "{reason}"
+    );
     assert_eq!(RelayFailure::Http(503).phrase(), "unavailable (503)");
 }

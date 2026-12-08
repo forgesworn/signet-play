@@ -1,7 +1,7 @@
 [package]
 name = "decented-signet"
 description = "My Signet integration: NIP-46 persona sign-in, a local runtime-key attestation (kind 30420, never published), contacts-v2 app grant, the played-with book and gift-wrapped invites."
-version = "0.8.19"
+version = "0.9.0"
 # The copied contacts wire uses let-chains, which need edition 2024.
 edition = "2024"
 license = "MIT"

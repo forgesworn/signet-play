@@ -81,7 +81,9 @@ impl OldNotes {
             Loaded::Damaged => {
                 let mut n = OldNotes::empty();
                 let Some(p) = persona else {
-                    log::warn!("[signet] old-public-notes.json is damaged; kept until someone signs in");
+                    log::warn!(
+                        "[signet] old-public-notes.json is damaged; kept until someone signs in"
+                    );
                     return n;
                 };
                 n.mark(p);
@@ -89,7 +91,9 @@ impl OldNotes {
                     Ok(()) => log::warn!(
                         "[signet] old-public-notes.json was damaged; the signed-in persona is looked up again"
                     ),
-                    Err(e) => log::warn!("[signet] old-public-notes.json is damaged and was not rewritten: {e}"),
+                    Err(e) => log::warn!(
+                        "[signet] old-public-notes.json is damaged and was not rewritten: {e}"
+                    ),
                 }
                 n
             }

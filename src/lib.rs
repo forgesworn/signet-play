@@ -17,10 +17,13 @@
 //!   (with the verification code the person types into My Signet), then the
 //!   encrypted kind 30078 projection, cached ([`ContactBook`]).
 //! - **The played-with book** ([`PlayedWithBook`]): who you have shared a game
-//!   with, kept locally, one file per persona.
+//!   with, kept locally, one file per persona; each entry is someone only
+//!   played with or a friend ([`Relation`]). Playing never makes a friend: a
+//!   friend link or "Add friend" ([`PlayedWithBook::befriend`]) does.
 //! - **Invites** only to people in that book: [`Signet::send_invite`] a NIP-59
 //!   gift wrap to the entry's runtime key; receive through [`InviteInbox`],
-//!   which has its own relay connection and the book-and-blocks policy.
+//!   which has its own relay connection and admits friends only (and never a
+//!   blocked contact).
 //! - **Old public notes**: [`Signet::old_public_note_ids`] and
 //!   [`Signet::retract_old_notes`] take back what an earlier version published.
 //!
@@ -54,16 +57,16 @@ pub use attestation::{AttestationError, PersonaInfo, needs_refresh, verify_attes
 pub use contacts::{Contact, ContactBook, ContactsSync, PairingLinks, Tier};
 pub use decented_invite::{FriendLink, InviteError as FriendLinkError};
 pub use invite::{Invite, InviteError, InvitePayload};
-pub use played_with::{BookError, PlayedWithBook, PlayedWithEntry};
+pub use played_with::{BookError, PlayedWithBook, PlayedWithEntry, Relation};
 pub use signet::permission;
-pub use signet::signin;
 pub use signet::sharing;
+pub use signet::signin;
 pub use signet::{
-    FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello, LiveFriendLink, MAX_HELLOS_PER_LINK, MAX_HELLOS_PER_SENDER,
-    MAX_LIVE_LINKS, MAX_PENDING, PendingFriendLink,
-    ContactsPairing, DEFAULT_RELAYS, InviteInbox, PAIRING_LINK_MAX_AGE_SECS, PairingEvent,
-    PermissionAsk, PermissionEvent, RUNTIME_KEY_USED, RelayOutcome, RetractEvent, RetractReport, Retraction, SignIn, SignInEvent,
-    SignInRefusal, SignOutOutcome, Signet, SignetConfig, normalize_relay_url,
+    ContactsPairing, DEFAULT_RELAYS, FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello,
+    InviteInbox, LiveFriendLink, MAX_HELLOS_PER_LINK, MAX_HELLOS_PER_SENDER, MAX_LIVE_LINKS,
+    MAX_PENDING, PAIRING_LINK_MAX_AGE_SECS, PairingEvent, PendingFriendLink, PermissionAsk,
+    PermissionEvent, RUNTIME_KEY_USED, RelayOutcome, RetractEvent, RetractReport, Retraction,
+    SignIn, SignInEvent, SignInRefusal, SignOutOutcome, Signet, SignetConfig, normalize_relay_url,
     pairing_link_is_stale,
 };
 

@@ -342,17 +342,17 @@ fn junk_on_the_wire_does_not_break_sign_in_or_the_inbox() {
     )
     .sign_with_keys(&other_persona)
     .unwrap();
-    // We have played with them.
-    s.played_with()
-        .unwrap()
-        .record(
-            &serde_json::to_string(&att).unwrap(),
-            &other_rt.public_key(),
-            "Real",
-            &[],
-            now(),
-        )
-        .unwrap();
+    // We have played with them, and added them as a friend.
+    let book = s.played_with().unwrap();
+    book.record(
+        &serde_json::to_string(&att).unwrap(),
+        &other_rt.public_key(),
+        "Real",
+        &[],
+        now(),
+    )
+    .unwrap();
+    book.befriend(&other_persona.public_key(), now()).unwrap();
     let p = InvitePayload {
         host_name: "Real".into(),
         code: "XYZNPQ".into(),

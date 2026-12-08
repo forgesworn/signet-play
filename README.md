@@ -19,9 +19,12 @@ What it does:
 - **Contacts** from the contacts-v2 app grant, with the verification code the
   person types into My Signet, then the encrypted projection, cached.
 - **The played-with book**: who you have shared a game with, kept locally, one
-  file per persona.
-- **Invites** as NIP-59 gift wraps, only to people in that book, and friend
-  links (using `decented-invite`).
+  file per persona. Each entry is someone you only **played** with or a
+  **friend**. Playing never makes a friend; a friend link both sides accepted,
+  or the player's own "Add friend" tap, does.
+- **Invites** as NIP-59 gift wraps, sent to people in that book and admitted
+  only from **friends** (never from a blocked contact), and friend links
+  (using `decented-invite`).
 - **Old public notes**: taking back what an earlier version published.
 - Explicit public result sharing, behind its own signing permission.
 
@@ -34,6 +37,41 @@ never reaches this crate.
 
 Comments in the code refer to "the kit rules". They are the privacy rules for
 the games this crate serves; `PRIVACY.md` states what they mean for relays.
+
+## Played with is not friend (0.9.0)
+
+Until 0.8.x, everyone in the played-with book could send you invites, and
+`PlayedWithBook::record` (called after every online match) put everyone you
+played with there. From 0.9.0:
+
+- `PlayedWithEntry` has `relation: Relation` (`Played` or `Friend`) and
+  `friend_since: Option<u64>`.
+- `record` adds a new person as `Played` and never changes a relation.
+  `record_link` (a friend link both sides accepted) makes a `Friend`, promoting
+  a `Played` entry and keeping its games.
+- `befriend(persona, now)` is the one-tap "Add friend" on a played-with entry;
+  `unfriend(persona)` puts a friend back to `Played` and keeps the history.
+  `forget` still deletes. `befriend` is local: it decides whose invites this
+  install admits. For the other person to admit yours, they must add you too,
+  so the game still sends its friend link or hello as before.
+- `friends()` and `played_only()` list the two groups, most recently played
+  first, for a "Friends" list and a "Played with, tap to add" list.
+- The invite inbox admits friends only. Someone only played with gets
+  `InviteError::NotAFriend` and is dropped silently, like a stranger.
+  `Signet::still_admits` is false after an `unfriend`.
+- The book keeps at most 500 entries. When full, the least recently played
+  `Played` entry goes first; a friend goes only when the book holds nothing
+  but friends. A new co-player in a book full of friends is not kept.
+- The file format is version 2. A version 1 file is read with **every entry a
+  friend** and rewritten as version 2 at once.
+
+That last choice is deliberately conservative: a v1 book cannot tell people
+added through friend links from people only played with, and demoting them
+would silently stop invites people rely on today. From the upgrade on, new
+co-players are `Played`; a player can `unfriend` anyone carried over. A
+stricter migration is possible (v1 entries with `games == 0`, which can only
+have come from a friend link, become friends, the rest `Played`) if the owner
+prefers it.
 
 ## Dependencies pinned by git revision
 

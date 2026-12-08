@@ -26,8 +26,8 @@ use tokio::task::AbortHandle;
 
 mod friend;
 pub mod permission;
-pub mod signin;
 pub mod sharing;
+pub mod signin;
 
 pub use friend::{
     FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello, LiveFriendLink, MAX_HELLOS_PER_LINK,
@@ -768,7 +768,9 @@ impl Signet {
                 let had = store.exists(store::SNAPSHOT);
                 let snapshot = store.load::<Snapshot>(store::SNAPSHOT);
                 if had && snapshot.is_none() {
-                    log::warn!("[signet] the contacts copy cannot be read; its blocks apply again at the next contacts sync");
+                    log::warn!(
+                        "[signet] the contacts copy cannot be read; its blocks apply again at the next contacts sync"
+                    );
                 }
                 st.snapshot = snapshot.filter(|s| s.projection.grant_id == g.grant_id);
                 st.grant = Some(g);
@@ -788,7 +790,9 @@ impl Signet {
             Loaded::Ok(_) => store.remove(store::KEPT_BLOCKS),
             // Left where it is: its blocks cannot be read, but they are not thrown away.
             Loaded::Damaged => {
-                log::warn!("[signet] the kept blocks cannot be read; they do not apply until they can")
+                log::warn!(
+                    "[signet] the kept blocks cannot be read; they do not apply until they can"
+                )
             }
             Loaded::Absent => {}
         }
@@ -1448,7 +1452,8 @@ impl Signet {
     }
 
     /// Gift-wrap (NIP-59, kind 1059, one-time wrapper key) an invite to the
-    /// runtime key of someone in the played-with book, and publish it to
+    /// runtime key of someone in the played-with book (their inbox admits it
+    /// only if you are a friend in *their* book), and publish it to
     /// their inbox relays and nowhere else: the recipient's inbox reads only
     /// those, so a fallback would report "sent" for an invite nobody sees.
     /// With no valid inbox relay on the entry it is refused before anything
@@ -1501,8 +1506,9 @@ impl Signet {
     }
 
     /// Whether an invite already handed out would still be admitted now
-    /// (expiry, still in the book, not blocked). Re-check the invites on
-    /// screen after [`Signet::refresh_contacts`] or a "Forget".
+    /// (expiry, still a friend in the book, not blocked). Re-check the invites
+    /// on screen after [`Signet::refresh_contacts`], a "Forget" or an
+    /// [`PlayedWithBook::unfriend`].
     pub fn still_admits(&self, invite: &Invite) -> bool {
         let Some(book) = self.played_with() else {
             return false;
@@ -1534,8 +1540,9 @@ impl Signet {
     /// delivered only when its sender's runtime key is in the book, or its
     /// attestation verifies, binds the seal's key and names a persona in the
     /// book (then [`Invite::new_runtime`] is set, and the caller updates the
-    /// entry with [`PlayedWithBook::rekey`]); and the sender is not a blocked
-    /// contact. Everything else is dropped silently. While open it also
+    /// entry with [`PlayedWithBook::rekey`]); that entry is a
+    /// [`crate::Relation::Friend`] (someone only played with cannot invite);
+    /// and the sender is not a blocked contact. Everything else is dropped silently. While open it also
     /// re-reads the contacts every [`SignetConfig::contacts_refresh`].
     pub fn inbox_with(&self, book: &PlayedWithBook) -> InviteInbox {
         let me = self.inner.runtime_keys.public_key();
@@ -2726,11 +2733,14 @@ fn recheck(inner: &Inner, book: &PlayedWithBook, inv: &Invite, now: u64) -> Verd
     if inv.is_expired(now) {
         return Verdict::Drop(InviteError::Expired);
     }
-    if book.by_persona(&inv.persona).is_none() {
+    let Some(entry) = book.by_persona(&inv.persona) else {
         return Verdict::Drop(InviteError::NotInBook);
-    }
+    };
     if blocked_in(&view, &inv.persona) {
         return Verdict::Drop(InviteError::Blocked);
+    }
+    if !entry.is_friend() {
+        return Verdict::Drop(InviteError::NotAFriend);
     }
     Verdict::Admit(view.1.as_ref().and_then(|b| b.find(&inv.persona).cloned()))
 }
