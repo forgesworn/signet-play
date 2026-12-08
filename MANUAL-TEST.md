@@ -2,7 +2,8 @@
 
 Signs a desktop build in as a My Signet persona, mints the runtime-key
 attestation (kept on the machine, never published), pairs contacts, and sends an
-invite between two installs that have played together. Uses the `signet_cli`
+invite between two installs that have played together and added each other
+as friends. Uses the `signet_cli`
 example (no game UI needed); a game drives the same API. The example is a made-up
 game called "Signet CLI" with the app id `signet-cli` and no sign-in callback.
 
@@ -93,24 +94,32 @@ Failure checks:
 2. In "Persona B", add Persona A as a **Kith** or **Kin** contact, then run
    section 3 with `cli B contacts`.
 
-## 5. Invite A -> B (people who have played together)
+## 5. Invite A -> B (friends)
 
 There is no lookup: an invite goes only to someone in the played-with book,
-and only they can receive it. The CLI cannot play a game, so seed the book
-by hand: run both installs' `status`, then in a scratch Rust test or a
-`cargo test` run, see `tests/invites.rs` (`meet`) for how
-a game does it, with `PlayedWithBook::record` (the other install's
-`attestation_json()` and runtime key, name and `inbox_relays()`).
+and B admits it only if A is a **friend** in B's book. Having played together
+is not enough. The CLI cannot play a game, so seed the book by hand: run both
+installs' `status`, then in a scratch Rust test or a `cargo test` run, see
+`tests/support/mod.rs` (`play`, `meet`) for how a game does it, with
+`PlayedWithBook::record` (the other install's `attestation_json()` and runtime
+key, name and `inbox_relays()`). `record` adds them as `Played`.
 
 1. `cli B status` prints B's persona npub and the size of its book.
 2. Terminal 1: `cli B inbox` (leave running).
-3. Terminal 2: `cli A book` lists who A has played with, then
-   `cli A invite <npub of Persona B>`. Expected `Ok(())`; an npub that is not in
-   the book prints "not in the played-with book".
-4. Terminal 1 within a few seconds: `<name> invited you: code TESTAB …`.
-5. Policy checks:
+3. Terminal 2: `cli A book` lists who A has played with and whether each is
+   `Played` or `Friend`, then `cli A invite <npub of Persona B>`. Expected
+   `Ok(())`; an npub that is not in the book prints "not in the played-with
+   book".
+4. Terminal 1: nothing shows while A is only `Played` in B's book.
+5. Stop the inbox, run `cli B befriend <npub of Persona A>` (expected
+   `Ok(true)`; `cli B book` now shows A as `Friend`), restart `cli B inbox`,
+   and invite again from A. Within a few seconds: `<name> invited you: code
+   TESTAB …`.
+6. Policy checks:
    - Someone who is not in B's book sends an invite: nothing shows, nothing is
      logged on the sender's side (it cannot tell).
+   - Stop the inbox, `cli B unfriend <npub of Persona A>`, restart the inbox,
+     then invite again: nothing shows.
    - Block A in "Persona B", then `cli B refresh-contacts` (an open inbox also
      re-reads the contacts every 5 minutes): nothing shows.
 

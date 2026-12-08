@@ -691,8 +691,9 @@ pub fn player(net: &FakeNetwork, tag: &str) -> Player {
 }
 
 /// `a` has played with `b`: `b`'s attestation, runtime key, name and inbox
-/// relays (the test relay) go into `a`'s book.
-pub fn meet(a: &Player, b: &Player, name: &str) {
+/// relays (the test relay) go into `a`'s book, as someone only played with
+/// (their invites are not admitted).
+pub fn play(a: &Player, b: &Player, name: &str) {
     a.s.played_with()
         .expect("signed in")
         .record(
@@ -703,6 +704,18 @@ pub fn meet(a: &Player, b: &Player, name: &str) {
             now(),
         )
         .expect("recorded");
+}
+
+/// `a` has played with `b` and tapped "Add friend": `b` is a friend in `a`'s
+/// book, so `a` admits `b`'s invites.
+pub fn meet(a: &Player, b: &Player, name: &str) {
+    play(a, b, name);
+    assert_eq!(
+        a.s.played_with()
+            .unwrap()
+            .befriend(&b.persona.public_key(), now()),
+        Ok(true)
+    );
 }
 
 /// The book entry `a` holds for `b`.

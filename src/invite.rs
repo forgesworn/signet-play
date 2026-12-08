@@ -132,6 +132,9 @@ pub enum InviteError {
     Blocked,
     /// Sender is not in the played-with book.
     NotInBook,
+    /// Sender is in the played-with book but only played with you, not a
+    /// friend ([`crate::Relation::Played`]).
+    NotAFriend,
 }
 
 impl std::fmt::Display for InviteError {
@@ -285,8 +288,10 @@ pub struct Admitted {
     pub new_runtime: Option<PublicKey>,
 }
 
-/// The receive policy. `is_blocked` says whether a persona is a blocked
-/// contact; a block beats everything, even someone you have played with.
+/// The receive policy. Only a [`crate::Relation::Friend`] in the book can
+/// send invites; having played together is not enough. `is_blocked` says
+/// whether a persona is a blocked contact; a block beats everything, even a
+/// friend.
 ///
 /// 1. The seal's key is in the book: that entry's persona. (The carried
 ///    attestation may be stale or even absent in all but shape; it is only
@@ -298,6 +303,9 @@ pub struct Admitted {
 ///    sender has a new runtime key; it is reported.
 /// 3. Anything else is [`InviteError::NotInBook`] (or the attestation's own
 ///    error), to be dropped silently.
+/// 4. The persona found by 1 or 2 must not be blocked
+///    ([`InviteError::Blocked`]) and must be a friend
+///    ([`InviteError::NotAFriend`] otherwise, dropped silently too).
 pub fn admit(
     app_id: &str,
     book: &PlayedWithBook,
@@ -331,6 +339,9 @@ pub fn admit(
     let persona = entry.persona_key().ok_or(InviteError::NotInBook)?;
     if is_blocked(&persona) {
         return Err(InviteError::Blocked);
+    }
+    if !entry.is_friend() {
+        return Err(InviteError::NotAFriend);
     }
     Ok(Admitted {
         persona,
@@ -374,7 +385,8 @@ mod tests {
         getrandom::fill(&mut b).unwrap();
         let dir = std::env::temp_dir().join(format!("decented-signet-invite-{}", hex::encode(b)));
         let book = PlayedWithBook::open(&dir, &Keys::generate().public_key(), APP);
-        book.record(
+        // A friend: only a friend's invites are admitted.
+        book.record_link(
             &attested(persona, runtime, now),
             &runtime.public_key(),
             "Alex",
@@ -622,6 +634,10 @@ mod tests {
         let (persona, rt, me) = (Keys::generate(), Keys::generate(), Keys::generate());
         let book = book_with(&persona, &rt, now - 1_000);
         let blocked = persona.public_key();
+        assert!(
+            book.by_persona(&blocked).unwrap().is_friend(),
+            "even a friend"
+        );
         let wrap = wrap_invite(
             &rt,
             &attested(&persona, &rt, now),
@@ -650,6 +666,78 @@ mod tests {
             admit(APP, &book, &o, &|p| *p == blocked, now),
             Err(InviteError::Blocked)
         );
+    }
+
+    #[tokio::test]
+    async fn policy_someone_only_played_with_is_not_a_friend() {
+        let now = crate::unix_now();
+        let (persona, rt, me) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).unwrap();
+        let dir = std::env::temp_dir().join(format!("decented-signet-invite-{}", hex::encode(b)));
+        let book = PlayedWithBook::open(&dir, &Keys::generate().public_key(), APP);
+        // A shared game: in the book, but only played with.
+        book.record(
+            &attested(&persona, &rt, now - 1_000),
+            &rt.public_key(),
+            "Alex",
+            &[],
+            now - 1_000,
+        )
+        .unwrap();
+        let opened = |sender: Keys, att: String| {
+            let me = me.clone();
+            async move {
+                let wrap = wrap_invite(&sender, &att, &me.public_key(), &payload(now))
+                    .await
+                    .unwrap();
+                open_invite(&me, &wrap, now).await.unwrap()
+            }
+        };
+        let known = opened(rt.clone(), attested(&persona, &rt, now)).await;
+        let new_rt = Keys::generate();
+        let rekeyed = opened(new_rt.clone(), attested(&persona, &new_rt, now)).await;
+        // Neither the known key nor a newer install's key is admitted.
+        for o in [&known, &rekeyed] {
+            assert_eq!(
+                admit(APP, &book, o, &never, now),
+                Err(InviteError::NotAFriend)
+            );
+        }
+        // A block still reads as a block.
+        let blocked = persona.public_key();
+        assert_eq!(
+            admit(APP, &book, &known, &|p| *p == blocked, now),
+            Err(InviteError::Blocked)
+        );
+        // "Add friend": now both are admitted.
+        assert_eq!(book.befriend(&persona.public_key(), now), Ok(true));
+        assert_eq!(
+            admit(APP, &book, &known, &never, now).unwrap().new_runtime,
+            None
+        );
+        assert_eq!(
+            admit(APP, &book, &rekeyed, &never, now)
+                .unwrap()
+                .new_runtime,
+            Some(new_rt.public_key())
+        );
+        // The rekey keeps the friendship.
+        book.rekey(
+            &persona.public_key(),
+            &new_rt.public_key(),
+            &rekeyed.attestation,
+            now,
+        )
+        .unwrap();
+        assert!(book.by_persona(&persona.public_key()).unwrap().is_friend());
+        // "Unfriend": dropped again.
+        assert_eq!(book.unfriend(&persona.public_key()), Ok(true));
+        assert_eq!(
+            admit(APP, &book, &rekeyed, &never, now),
+            Err(InviteError::NotAFriend)
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

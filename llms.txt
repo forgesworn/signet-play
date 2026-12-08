@@ -1,6 +1,6 @@
 # Signet Play
 
-> My Signet integration for Rust games with persona sign-in, runtime attestations, play permissions and invites.
+> My Signet integration for Rust games with persona sign-in, runtime attestations, play permissions and invites. A local played-with book records who you played with; only entries marked friend (by a friend link or an explicit "Add friend") can send you invites.
 
 ## Documentation
 
