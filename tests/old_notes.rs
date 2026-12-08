@@ -726,10 +726,7 @@ fn a_relay_that_refused_the_lookup_does_not_count_as_holding_nothing() {
         panic!("cleared on a refusal")
     };
     assert!(reason.contains("reach"), "{reason}");
-    assert_eq!(
-        s.old_public_note_personas(),
-        vec![old.persona.public_key()]
-    );
+    assert_eq!(s.old_public_note_personas(), vec![old.persona.public_key()]);
 }
 
 /// A damaged record of old notes cannot say what was owed. The signed-in
@@ -745,10 +742,16 @@ fn a_damaged_record_still_offers_the_signed_in_persona_its_removal() {
     std::fs::write(&file, b"{torn").unwrap();
     let s = open_two_relays(&net, &old.dir, &old.runtime);
     assert_eq!(s.old_public_note_personas(), vec![old.persona.public_key()]);
-    assert!(aside_copies(&old.dir, "old-public-notes.json") >= 1, "the bytes are kept");
+    assert!(
+        aside_copies(&old.dir, "old-public-notes.json") >= 1,
+        "the bytes are kept"
+    );
     drop(s);
     let again = open_two_relays(&net, &old.dir, &old.runtime);
-    assert_eq!(again.old_public_note_personas(), vec![old.persona.public_key()]);
+    assert_eq!(
+        again.old_public_note_personas(),
+        vec![old.persona.public_key()]
+    );
     let report = finished(run(&again.retract_old_notes()).1);
     assert!(report.cleared, "{report:?}");
     assert!(again.old_public_note_personas().is_empty());

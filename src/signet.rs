@@ -26,8 +26,8 @@ use tokio::task::AbortHandle;
 
 mod friend;
 pub mod permission;
-pub mod signin;
 pub mod sharing;
+pub mod signin;
 
 pub use friend::{
     FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello, LiveFriendLink, MAX_HELLOS_PER_LINK,
@@ -768,7 +768,9 @@ impl Signet {
                 let had = store.exists(store::SNAPSHOT);
                 let snapshot = store.load::<Snapshot>(store::SNAPSHOT);
                 if had && snapshot.is_none() {
-                    log::warn!("[signet] the contacts copy cannot be read; its blocks apply again at the next contacts sync");
+                    log::warn!(
+                        "[signet] the contacts copy cannot be read; its blocks apply again at the next contacts sync"
+                    );
                 }
                 st.snapshot = snapshot.filter(|s| s.projection.grant_id == g.grant_id);
                 st.grant = Some(g);
@@ -788,7 +790,9 @@ impl Signet {
             Loaded::Ok(_) => store.remove(store::KEPT_BLOCKS),
             // Left where it is: its blocks cannot be read, but they are not thrown away.
             Loaded::Damaged => {
-                log::warn!("[signet] the kept blocks cannot be read; they do not apply until they can")
+                log::warn!(
+                    "[signet] the kept blocks cannot be read; they do not apply until they can"
+                )
             }
             Loaded::Absent => {}
         }
@@ -1124,6 +1128,68 @@ impl Signet {
         SignIn {
             uri,
             app_link: Arc::new(OnceLock::from(app_link)),
+            rx: Mutex::new(rx),
+            abort: handle.abort_handle(),
+            committed,
+        }
+    }
+
+    /// Sign in with a `bunker://` link the person pastes: their signer's own
+    /// NIP-46 address (My Signet, or any other remote signer), with its
+    /// one-shot secret when it has one. The other way round from
+    /// [`Signet::sign_in`], where the signer scans this app's link.
+    ///
+    /// Same handle, events and runtime-key rules as [`Signet::sign_in`]: no
+    /// QR and no app link; [`SignInEvent::AwaitingApproval`] as the connect
+    /// goes out (the signer may ask its person first, so the connect waits up
+    /// to [`SignetConfig::pairing_timeout`]); then `Connected`,
+    /// `AwaitingSignature` and `Attested` (or `AttestationFailed`). A link
+    /// that does not parse fails at once ([`signin::BAD_BUNKER_PASTE`]);
+    /// nothing is kept on any failure. The link carries a secret: it is never
+    /// logged or stored (the session keeps only the signer's key and relays).
+    pub fn sign_in_with_bunker(&self, bunker_uri: &str) -> SignIn {
+        let (tx, rx) = mpsc::channel();
+        let committed = Arc::new(AtomicBool::new(false));
+        let (generation, refusal) = {
+            let mut st = self.state();
+            st.sign_in_gen += 1;
+            let refusal = if st.retired {
+                Some(RETIRED_KEY)
+            } else if st.used {
+                Some(RUNTIME_KEY_USED)
+            } else {
+                None
+            };
+            (st.sign_in_gen, refusal)
+        };
+        let fail_now = |reason: String, rx, committed| {
+            let _ = tx.send(SignInEvent::Failed { reason });
+            let abort = runtime().spawn(async {}).abort_handle();
+            SignIn {
+                uri: String::new(),
+                app_link: Arc::new(OnceLock::new()),
+                rx: Mutex::new(rx),
+                abort,
+                committed,
+            }
+        };
+        if let Some(reason) = refusal {
+            return fail_now(reason.into(), rx, committed);
+        }
+        let bunker = match nip46::parse_bunker_uri(bunker_uri) {
+            Ok(b) => b,
+            Err(_) => return fail_now(signin::BAD_BUNKER_PASTE.into(), rx, committed),
+        };
+        let inner = self.inner.clone();
+        let flag = committed.clone();
+        let tx2 = tx.clone();
+        let handle = runtime().spawn(async move {
+            let ev = bunker_flow(&inner, bunker, generation, &tx2, &flag).await;
+            let _ = tx2.send(ev);
+        });
+        SignIn {
+            uri: String::new(),
+            app_link: Arc::new(OnceLock::new()),
             rx: Mutex::new(rx),
             abort: handle.abort_handle(),
             committed,
@@ -1950,6 +2016,53 @@ async fn sign_in_flow(
         committed,
     ) {
         return SignInEvent::Failed { reason };
+    }
+    inner.policy_changed();
+    let _ = tx.send(SignInEvent::Connected { persona });
+    let bg = inner.clone();
+    runtime().spawn(async move {
+        fetch_profile(&bg).await;
+    });
+    let _ = tx.send(SignInEvent::AwaitingSignature);
+    match mint(inner, &signer, persona).await {
+        Ok(info) => SignInEvent::Attested { info },
+        Err(reason) => SignInEvent::AttestationFailed { reason },
+    }
+}
+
+/// A pasted `bunker://`: connect (with its secret), learn the persona, commit,
+/// then mint the attestation, as [`sign_in_flow`] does after pairing.
+async fn bunker_flow(
+    inner: &Arc<Inner>,
+    bunker: nip46::BunkerUri,
+    generation: u64,
+    tx: &mpsc::Sender<SignInEvent>,
+    committed: &AtomicBool,
+) -> SignInEvent {
+    let failed = |reason: String| SignInEvent::Failed { reason };
+    let relay = inner.connector.connect(&bunker.relays);
+    // The signer may ask its person before it answers the connect.
+    let mut remote = RemoteSigner::from_bunker(&bunker, relay, inner.cfg.pairing_timeout);
+    let _ = tx.send(SignInEvent::AwaitingApproval);
+    if let Err(e) = remote.connect_with_secret(bunker.secret.as_deref()).await {
+        return failed(friendly(e));
+    }
+    remote.set_timeout(inner.cfg.request_timeout);
+    let persona = match remote.get_public_key().await {
+        Ok(p) => p,
+        Err(e) => return failed(friendly(e)),
+    };
+    let session = remote.persist(&persona);
+    let signer = Arc::new(remote);
+    if let Err(reason) = commit_sign_in(
+        inner,
+        generation,
+        persona,
+        Some((session, signer.clone())),
+        None,
+        committed,
+    ) {
+        return failed(reason);
     }
     inner.policy_changed();
     let _ = tx.send(SignInEvent::Connected { persona });

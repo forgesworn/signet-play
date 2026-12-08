@@ -45,6 +45,9 @@ pub const DECLINED: &str = "You declined in My Signet. Try again when you're rea
 pub const WRONG_PROFILE: &str =
     "My Signet's signer answered as a different persona, so nobody was signed in.";
 /// My Signet sent a signer link (`bunkerUri`) that this app cannot use.
+/// A pasted `bunker://` link that does not parse.
+pub const BAD_BUNKER_PASTE: &str =
+    "That isn't a whole bunker:// link. Copy it again from your signer.";
 pub const BAD_BUNKER: &str = "My Signet's signer link couldn't be used, so nobody was signed in. Try signing in another way.";
 /// The relay closed the subscription: no answer can ever reach this attempt.
 pub const RELAY_REFUSED: &str =

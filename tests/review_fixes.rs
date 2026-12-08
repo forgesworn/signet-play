@@ -439,7 +439,10 @@ fn a_debug_print_of_a_session_does_not_show_the_client_secret() {
     };
     let shown = format!("{session:?}");
     assert!(!shown.contains(&secret), "{shown}");
-    assert!(shown.contains(&"ab".repeat(32)) && shown.contains("wss://relay.test"), "{shown}");
+    assert!(
+        shown.contains(&"ab".repeat(32)) && shown.contains("wss://relay.test"),
+        "{shown}"
+    );
 }
 
 // ─── SG3: blocks that cannot be read are not thrown away ────────────────────
@@ -493,6 +496,9 @@ fn sign_out_removes_aside_copies_and_leftover_temp_files() {
     for f in sides {
         assert!(!sd.join(f).exists(), "{f} outlived the sign-out");
     }
-    assert!(sd.join("runtime-keys.json").exists(), "the retired key is remembered");
+    assert!(
+        sd.join("runtime-keys.json").exists(),
+        "the retired key is remembered"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

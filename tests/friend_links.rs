@@ -760,7 +760,11 @@ fn a_link_naming_local_or_ip_relays_does_not_reach_them() {
     // A link with one usable relay goes there alone, and only that one is kept.
     let mixed = FriendLink::new(
         g.runtime.public_key(),
-        vec!["wss://[::1]/".into(), RELAY.to_string(), "wss://localhost/".into()],
+        vec![
+            "wss://[::1]/".into(),
+            RELAY.to_string(),
+            "wss://localhost/".into(),
+        ],
         APP_ID,
         now(),
         DAY,
