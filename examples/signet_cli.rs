@@ -3,7 +3,7 @@
 //!
 //!   cargo run -p decented-signet --example signet_cli -- --data-dir DIR [--relay URL]... COMMAND
 //!
-//! Commands: signin | status | refresh | profile | contacts | refresh-contacts | inbox | invite NPUB | book | retract | signout
+//! Commands: signin | status | refresh | profile | contacts | refresh-contacts | inbox | invite NPUB | book | befriend NPUB | unfriend NPUB | retract | signout
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ const LONG: Duration = Duration::from_secs(300);
 fn usage() -> ! {
     eprintln!(
         "usage: signet_cli --data-dir DIR [--relay URL]... \
-         (signin|status|refresh|profile|contacts|refresh-contacts|inbox|invite NPUB|book|retract|signout)"
+         (signin|status|refresh|profile|contacts|refresh-contacts|inbox|invite NPUB|book|befriend NPUB|unfriend NPUB|retract|signout)"
     );
     std::process::exit(2)
 }
@@ -184,10 +184,25 @@ fn main() {
             };
             for e in book.list() {
                 println!(
-                    "{}  {}  games {}  relays {:?}",
-                    e.persona, e.name, e.games, e.inbox_relays
+                    "{}  {}  {:?}  games {}  relays {:?}",
+                    e.persona, e.name, e.relation, e.games, e.inbox_relays
                 );
             }
+        }
+        Some(cmd @ ("befriend" | "unfriend")) => {
+            let who = rest.get(1).unwrap_or_else(|| usage());
+            let pk = PublicKey::from_bech32(who)
+                .or_else(|_| PublicKey::from_hex(who))
+                .expect("npub or hex");
+            let Some(book) = s.played_with() else {
+                return println!("sign in first");
+            };
+            let r = if cmd == "befriend" {
+                book.befriend(&pk, now())
+            } else {
+                book.unfriend(&pk)
+            };
+            println!("{r:?}");
         }
         Some("retract") => {
             let r = s.retract_old_notes();

@@ -789,7 +789,8 @@ async fn deliver_owed(inner: &Arc<Inner>, o: &Owed) -> Result<(), String> {
 /// A wrap to our runtime key whose rumor is a friend reply. Accepted only when
 /// the reply's attestation verifies and binds exactly the seal signer, that
 /// signer is the `to` of one of our pending links, and the reply's `link` is
-/// that link's hash. Then the sender goes into the book, the pending record
+/// that link's hash. Then the sender goes into the book as a friend
+/// ([`PlayedWithBook::record_link`]), the pending record
 /// goes, and [`FriendEvent::Added`] is queued. Anything else is dropped.
 pub(super) fn accept_reply(inner: &Inner, book: &PlayedWithBook, gift: UnwrappedGift, now: u64) {
     let rumor = gift.rumor;
@@ -1013,7 +1014,8 @@ impl Signet {
     }
 
     /// Add the person behind a waiting hello: they go in the played-with book
-    /// (with no game counted) and a friend reply (a gift wrap with its own
+    /// as a friend (with no game counted; see [`PlayedWithBook::record_link`])
+    /// and a friend reply (a gift wrap with its own
     /// rumor kind, carrying the link hash, your name, your inbox relays and
     /// your attestation) goes to their runtime key on the relays their hello
     /// named.

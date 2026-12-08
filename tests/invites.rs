@@ -24,7 +24,8 @@ fn quiet(inbox: &decented_signet::InviteInbox) -> Option<Invite> {
     inbox.poll()
 }
 
-/// Two installs that have played together: each is in the other's book.
+/// Two installs that have played together and added each other as friends:
+/// each is a friend in the other's book.
 fn friends(net: &FakeNetwork, a: &str, b: &str) -> (Player, Player) {
     let (x, y) = (player(net, a), player(net, b));
     meet(&x, &y, "Bea");
@@ -196,6 +197,37 @@ fn forgetting_someone_stops_their_invites() {
 }
 
 #[test]
+fn only_a_friend_can_invite_not_everyone_you_played_with() {
+    let net = FakeNetwork::new();
+    let alex = player(&net, "alexp1");
+    let bea = player(&net, "beap1");
+    // They played together: each records the other, nobody tapped Add friend.
+    play(&alex, &bea, "Bea");
+    play(&bea, &alex, "Alex P");
+    let inbox = bea.s.inbox();
+    send(&alex, &bea);
+    assert!(
+        quiet(&inbox).is_none(),
+        "someone only played with cannot invite"
+    );
+    // Bea taps "Add friend" on Alex in her played-with list.
+    let book = bea.s.played_with().unwrap();
+    assert_eq!(book.played_only().len(), 1);
+    assert_eq!(book.befriend(&alex.persona.public_key(), now()), Ok(true));
+    assert_eq!(book.friends().len(), 1);
+    send(&alex, &bea);
+    let shown = wait_for(T, "invite from a friend", || inbox.poll());
+    assert_eq!(shown.persona, alex.persona.public_key());
+    assert!(bea.s.still_admits(&shown));
+    // Unfriend: what is on screen is withdrawn, and the next is dropped.
+    assert_eq!(book.unfriend(&alex.persona.public_key()), Ok(true));
+    assert!(!bea.s.still_admits(&shown));
+    send(&alex, &bea);
+    assert!(quiet(&inbox).is_none());
+    assert_eq!(book.len(), 1, "unfriend keeps them in the played-with list");
+}
+
+#[test]
 fn a_new_runtime_key_is_admitted_through_its_attestation_and_reported() {
     let net = FakeNetwork::new();
     let alex = player(&net, "alexk");
@@ -220,6 +252,7 @@ fn a_new_runtime_key_is_admitted_through_its_attestation_and_reported() {
         now(),
     )
     .unwrap();
+    book.befriend(&alex.persona.public_key(), now()).unwrap();
     assert!(book.by_runtime(&alex.runtime.public_key()).is_none());
 
     let inbox = bea.s.inbox();
