@@ -22,17 +22,22 @@ use std::time::Duration;
 use nostr::{Event, EventId, Filter, Keys, Kind, PublicKey, ToBech32};
 use serde::{Deserialize, Serialize};
 
-use crate::contacts_wire::constants::{ACK_ATTEMPT_CAP, ACK_CANDIDATE_LIMIT, ACK_KIND, ACK_STORED_KIND, PROJECTION_KIND};
+use crate::contacts_wire::constants::{
+    ACK_ATTEMPT_CAP, ACK_CANDIDATE_LIMIT, ACK_KIND, ACK_STORED_KIND, PROJECTION_KIND,
+};
 use crate::contacts_wire::pairing::is_valid_contacts_relay_url;
 use crate::contacts_wire::{
-    self as wire, Ack, Capability, Directory, Projection, ack_event_is_fresh, ack_tag, decrypt_ack_event, is_newer,
-    open_vault_envelope_text, parse_projection, projection_tag,
+    self as wire, Ack, Capability, Directory, Projection, ack_event_is_fresh, ack_tag,
+    decrypt_ack_event, is_newer, open_vault_envelope_text, parse_projection, projection_tag,
 };
 use crate::relay::{RelayMsg, Subscription};
 
 /// What the game asks for: names, tiers and blocks. Nothing else.
-pub const REQUESTED_CAPABILITIES: [Capability; 3] =
-    [Capability::ReadDirectory, Capability::ReadTier, Capability::BlocksRead];
+pub const REQUESTED_CAPABILITIES: [Capability; 3] = [
+    Capability::ReadDirectory,
+    Capability::ReadTier,
+    Capability::BlocksRead,
+];
 
 /// The My Signet deployment the web / App Link carriers point at.
 pub const MYSIGNET_HOST: &str = "mysignet.app";
@@ -94,11 +99,17 @@ impl Grant {
     }
 
     pub fn app_keys(&self) -> Option<Keys> {
-        nostr::SecretKey::from_hex(&self.app_secret_hex).ok().map(Keys::new)
+        nostr::SecretKey::from_hex(&self.app_secret_hex)
+            .ok()
+            .map(Keys::new)
     }
 
     pub fn is_well_formed(&self) -> bool {
-        let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        let hex = |s: &str, n: usize| {
+            s.len() == n
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
         self.v >= 1
             && self.app_keys().is_some()
             && hex(&self.grant_id, 32)
@@ -135,7 +146,13 @@ pub struct PairingLinks {
     pub app_link: String,
 }
 
-pub fn pairing_links(app: &PublicKey, app_name: &str, relay: &str, now: u64, challenge: &str) -> Result<PairingLinks, String> {
+pub fn pairing_links(
+    app: &PublicKey,
+    app_name: &str,
+    relay: &str,
+    now: u64,
+    challenge: &str,
+) -> Result<PairingLinks, String> {
     let uri = wire::build_pairing_uri(
         &app.to_hex(),
         app_name,
@@ -158,7 +175,10 @@ pub fn pairing_links(app: &PublicKey, app_name: &str, relay: &str, now: u64, cha
 /// and its stored kind 30078 copy under `ack_tag(challenge)`.
 pub fn ack_filters(app: &PublicKey, challenge: &str) -> Vec<Filter> {
     vec![
-        Filter::new().kind(Kind::Custom(ACK_KIND)).pubkey(*app).limit(ACK_CANDIDATE_LIMIT),
+        Filter::new()
+            .kind(Kind::Custom(ACK_KIND))
+            .pubkey(*app)
+            .limit(ACK_CANDIDATE_LIMIT),
         Filter::new()
             .kind(Kind::Custom(ACK_STORED_KIND))
             .identifier(ack_tag(challenge))
@@ -186,7 +206,12 @@ pub enum AckNext {
 
 /// Read candidates from an open ack subscription until one is a valid ack.
 /// `attempted` carries the per-pairing attempt count across calls.
-pub async fn next_ack(sub: &mut Subscription, app_keys: &Keys, challenge: &str, attempted: &mut HashSet<EventId>) -> AckNext {
+pub async fn next_ack(
+    sub: &mut Subscription,
+    app_keys: &Keys,
+    challenge: &str,
+    attempted: &mut HashSet<EventId>,
+) -> AckNext {
     loop {
         match sub.recv().await {
             Some(RelayMsg::Event(ev)) => {
@@ -201,7 +226,12 @@ pub async fn next_ack(sub: &mut Subscription, app_keys: &Keys, challenge: &str, 
 }
 
 /// One candidate: `Some(Ack | Capped)` when it decides something, `None` to keep reading.
-pub fn consider_ack(ev: &Event, app_keys: &Keys, challenge: &str, attempted: &mut HashSet<EventId>) -> Option<AckNext> {
+pub fn consider_ack(
+    ev: &Event,
+    app_keys: &Keys,
+    challenge: &str,
+    attempted: &mut HashSet<EventId>,
+) -> Option<AckNext> {
     if attempted.len() >= ACK_ATTEMPT_CAP {
         return Some(AckNext::Capped);
     }
@@ -218,7 +248,12 @@ pub fn same_grant(a: &Ack, b: &Ack) -> bool {
 
 /// Wait on an open ack subscription for the first candidate that is fresh,
 /// decrypts to our challenge, and grants nothing we did not ask for.
-pub async fn await_ack(mut sub: Subscription, app_keys: &Keys, challenge: &str, timeout: Duration) -> AckWait {
+pub async fn await_ack(
+    mut sub: Subscription,
+    app_keys: &Keys,
+    challenge: &str,
+    timeout: Duration,
+) -> AckWait {
     let mut attempted: HashSet<EventId> = HashSet::new();
     let wait = async {
         match next_ack(&mut sub, app_keys, challenge, &mut attempted).await {
@@ -226,12 +261,15 @@ pub async fn await_ack(mut sub: Subscription, app_keys: &Keys, challenge: &str, 
             AckNext::Capped | AckNext::Closed => AckWait::TimedOut,
         }
     };
-    tokio::time::timeout(timeout, wait).await.unwrap_or(AckWait::TimedOut)
+    tokio::time::timeout(timeout, wait)
+        .await
+        .unwrap_or(AckWait::TimedOut)
 }
 
 /// The code the person types into My Signet, formatted `123 456`.
 pub fn verification_code(app: &PublicKey, challenge: &str, ack: &Ack) -> Option<String> {
-    wire::pairing_code(&app.to_hex(), challenge, &ack.grant_id, &ack.rail_pubkey).map(|c| wire::format_pairing_code(&c))
+    wire::pairing_code(&app.to_hex(), challenge, &ack.grant_id, &ack.rail_pubkey)
+        .map(|c| wire::format_pairing_code(&c))
 }
 
 // ─── Projection sync ────────────────────────────────────────────────────────
@@ -262,7 +300,11 @@ pub fn open_projection(ev: &Event, grant: &Grant) -> Option<Projection> {
     let keys = grant.app_keys()?;
     let rail = PublicKey::from_hex(&grant.rail_pubkey).ok()?;
     let body = open_vault_envelope_text(&ev.content, keys.secret_key(), &rail)?;
-    let p = parse_projection(&body, &grant.granted_capabilities, grant.max_staleness_seconds)?;
+    let p = parse_projection(
+        &body,
+        &grant.granted_capabilities,
+        grant.max_staleness_seconds,
+    )?;
     (p.grant_id == grant.grant_id).then_some(p)
 }
 
@@ -276,7 +318,9 @@ pub enum Accepted {
 pub fn accept_projection(events: &[Event], grant: &Grant, held: Option<&Projection>) -> Accepted {
     let mut best: Option<Projection> = None;
     for ev in events {
-        let Some(p) = open_projection(ev, grant) else { continue };
+        let Some(p) = open_projection(ev, grant) else {
+            continue;
+        };
         if p.revoked {
             return Accepted::Revoked;
         }
@@ -333,7 +377,11 @@ pub struct Contact {
 /// `npub1abcd…wxyz`.
 pub fn short_npub(pk: &PublicKey) -> String {
     let n = pk.to_bech32().unwrap_or_default();
-    if n.len() <= 16 { n } else { format!("{}…{}", &n[..9], &n[n.len() - 4..]) }
+    if n.len() <= 16 {
+        n
+    } else {
+        format!("{}…{}", &n[..9], &n[n.len() - 4..])
+    }
 }
 
 /// The contacts from the latest accepted projection.
@@ -370,14 +418,28 @@ impl ContactBook {
                 let display_name = c
                     .display_name
                     .as_deref()
-                    .map(|n| n.chars().filter(|ch| !crate::hidden_char(*ch)).collect::<String>())
+                    .map(|n| {
+                        n.chars()
+                            .filter(|ch| !crate::hidden_char(*ch))
+                            .collect::<String>()
+                    })
                     .filter(|n| !n.trim().is_empty())
                     .or_else(|| identities.first().map(short_npub))
                     .unwrap_or_default();
-                Contact { id: c.contact_id.clone(), display_name, identities, tier, blocked: c.blocked == Some(true) }
+                Contact {
+                    id: c.contact_id.clone(),
+                    display_name,
+                    identities,
+                    tier,
+                    blocked: c.blocked == Some(true),
+                }
             })
             .collect();
-        ContactBook { contacts, expires_at: s.projection.expires_at, fetched_at: s.fetched_at }
+        ContactBook {
+            contacts,
+            expires_at: s.projection.expires_at,
+            fetched_at: s.fetched_at,
+        }
     }
 
     /// Every contact, blocked ones included.
@@ -391,14 +453,18 @@ impl ContactBook {
         let mut v: Vec<Contact> = self
             .contacts
             .iter()
-            .filter(|c| !c.blocked && !c.identities.is_empty() && !self.is_blocked_any(&c.identities))
+            .filter(|c| {
+                !c.blocked && !c.identities.is_empty() && !self.is_blocked_any(&c.identities)
+            })
             .cloned()
             .collect();
         v.sort_by(|a, b| {
             let rank = |t: Option<Tier>| t.map_or(3, |t| t as u8);
-            rank(a.tier)
-                .cmp(&rank(b.tier))
-                .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+            rank(a.tier).cmp(&rank(b.tier)).then_with(|| {
+                a.display_name
+                    .to_lowercase()
+                    .cmp(&b.display_name.to_lowercase())
+            })
         });
         v
     }
@@ -418,12 +484,18 @@ impl ContactBook {
 
     /// Every key named by a blocked contact.
     pub fn blocked_keys(&self) -> Vec<PublicKey> {
-        self.contacts.iter().filter(|c| c.blocked).flat_map(|c| c.identities.iter().copied()).collect()
+        self.contacts
+            .iter()
+            .filter(|c| c.blocked)
+            .flat_map(|c| c.identities.iter().copied())
+            .collect()
     }
 
     /// Blocks always apply, stale or not, and beat every tier.
     pub fn is_blocked(&self, pk: &PublicKey) -> bool {
-        self.contacts.iter().any(|c| c.blocked && c.identities.contains(pk))
+        self.contacts
+            .iter()
+            .any(|c| c.blocked && c.identities.contains(pk))
     }
 
     fn is_blocked_any(&self, pks: &[PublicKey]) -> bool {
@@ -436,12 +508,18 @@ impl ContactBook {
         if self.is_stale(now) || self.is_blocked(pk) {
             return None;
         }
-        self.contacts.iter().filter(|c| c.identities.contains(pk)).filter_map(|c| c.tier).min()
+        self.contacts
+            .iter()
+            .filter(|c| c.identities.contains(pk))
+            .filter_map(|c| c.tier)
+            .min()
     }
 
     /// The (unblocked) contact carrying `pk`, if any.
     pub fn find(&self, pk: &PublicKey) -> Option<&Contact> {
-        self.contacts.iter().find(|c| !c.blocked && c.identities.contains(pk))
+        self.contacts
+            .iter()
+            .find(|c| !c.blocked && c.identities.contains(pk))
     }
 }
 
@@ -462,16 +540,34 @@ pub(crate) mod tests {
         let mut iv = [0u8; 12];
         getrandom::fill(&mut key).unwrap();
         getrandom::fill(&mut iv).unwrap();
-        let bucket = [4096usize, 8192, 16384, 32768, 65536].into_iter().find(|b| body.len() + 4 <= *b).unwrap();
+        let bucket = [4096usize, 8192, 16384, 32768, 65536]
+            .into_iter()
+            .find(|b| body.len() + 4 <= *b)
+            .unwrap();
         let mut padded = vec![0u8; bucket];
         padded[..4].copy_from_slice(&(body.len() as u32).to_be_bytes());
         padded[4..4 + body.len()].copy_from_slice(body.as_bytes());
-        let ct = Aes256Gcm::new_from_slice(&key).unwrap().encrypt(&Nonce::from(iv), padded.as_slice()).unwrap();
-        let k = nostr::nips::nip44::encrypt(rail.secret_key(), app, B64.encode(key), nostr::nips::nip44::Version::V2).unwrap();
+        let ct = Aes256Gcm::new_from_slice(&key)
+            .unwrap()
+            .encrypt(&Nonce::from(iv), padded.as_slice())
+            .unwrap();
+        let k = nostr::nips::nip44::encrypt(
+            rail.secret_key(),
+            app,
+            B64.encode(key),
+            nostr::nips::nip44::Version::V2,
+        )
+        .unwrap();
         json!({"v": 2, "k": k, "iv": B64.encode(iv), "ct": B64.encode(ct), "b": bucket}).to_string()
     }
 
-    fn body(grant_id: &str, published_at: u64, expires_at: u64, revoked: bool, contacts: serde_json::Value) -> String {
+    fn body(
+        grant_id: &str,
+        published_at: u64,
+        expires_at: u64,
+        revoked: bool,
+        contacts: serde_json::Value,
+    ) -> String {
         let mut b = json!({
             "v": 2, "grantId": grant_id,
             "scopes": ["signet.contacts.read:directory", "signet.contacts.read:tier", "signet.contacts.blocks.read"],
@@ -530,12 +626,39 @@ pub(crate) mod tests {
     #[test]
     fn projection_decrypts_and_builds_the_book() {
         let w = world();
-        let (alex, sam, bo) = (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
-        let ev = projection_event(&w, &body(&w.grant.grant_id, 50, 10_000, false, contacts_json(&alex, &sam, &bo)));
-        let Accepted::Replace(p) = accept_projection(&[ev], &w.grant, None) else { panic!("should accept") };
-        let book = ContactBook::from_snapshot(&Snapshot { v: 1, projection: *p, fetched_at: 60 });
-        let names: Vec<_> = book.visible().iter().map(|c| c.display_name.clone()).collect();
-        assert_eq!(names, ["Sam", "Alex", "Ken Person"], "Kin, Kith, Ken; blocked hidden");
+        let (alex, sam, bo) = (
+            Keys::generate().public_key(),
+            Keys::generate().public_key(),
+            Keys::generate().public_key(),
+        );
+        let ev = projection_event(
+            &w,
+            &body(
+                &w.grant.grant_id,
+                50,
+                10_000,
+                false,
+                contacts_json(&alex, &sam, &bo),
+            ),
+        );
+        let Accepted::Replace(p) = accept_projection(&[ev], &w.grant, None) else {
+            panic!("should accept")
+        };
+        let book = ContactBook::from_snapshot(&Snapshot {
+            v: 1,
+            projection: *p,
+            fetched_at: 60,
+        });
+        let names: Vec<_> = book
+            .visible()
+            .iter()
+            .map(|c| c.display_name.clone())
+            .collect();
+        assert_eq!(
+            names,
+            ["Sam", "Alex", "Ken Person"],
+            "Kin, Kith, Ken; blocked hidden"
+        );
         assert!(book.is_blocked(&bo));
         assert_eq!(book.tier_of(&bo, 100), None);
         assert_eq!(book.tier_of(&sam, 100), Some(Tier::Kin));
@@ -557,8 +680,14 @@ pub(crate) mod tests {
             {"contactId": "b".repeat(32), "identities": [{"pubkey": blank.to_hex()}], "displayName": "\u{2061}\u{2064}", "effectiveTier": "kin"}
         ]);
         let ev = projection_event(&w, &body(&w.grant.grant_id, 50, 10_000, false, c));
-        let Accepted::Replace(p) = accept_projection(&[ev], &w.grant, None) else { panic!("should accept") };
-        let book = ContactBook::from_snapshot(&Snapshot { v: 1, projection: *p, fetched_at: 60 });
+        let Accepted::Replace(p) = accept_projection(&[ev], &w.grant, None) else {
+            panic!("should accept")
+        };
+        let book = ContactBook::from_snapshot(&Snapshot {
+            v: 1,
+            projection: *p,
+            fetched_at: 60,
+        });
         assert_eq!(book.find(&mum).unwrap().display_name, "Mum");
         assert_eq!(book.find(&blank).unwrap().display_name, short_npub(&blank));
     }
@@ -567,18 +696,29 @@ pub(crate) mod tests {
     fn projection_for_another_grant_or_author_is_ignored() {
         let w = world();
         let c = json!([]);
-        let wrong_grant = projection_event(&w, &body(&"9".repeat(32), 50, 10_000, false, c.clone()));
-        assert_eq!(accept_projection(&[wrong_grant], &w.grant, None), Accepted::Unchanged);
+        let wrong_grant =
+            projection_event(&w, &body(&"9".repeat(32), 50, 10_000, false, c.clone()));
+        assert_eq!(
+            accept_projection(&[wrong_grant], &w.grant, None),
+            Accepted::Unchanged
+        );
         let impostor = Keys::generate();
         let app = w.grant.app_keys().unwrap().public_key();
         let forged = EventBuilder::new(
             Kind::Custom(PROJECTION_KIND),
-            seal(&body(&w.grant.grant_id, 50, 10_000, false, c), &impostor, &app),
+            seal(
+                &body(&w.grant.grant_id, 50, 10_000, false, c),
+                &impostor,
+                &app,
+            ),
         )
         .tag(Tag::identifier(projection_tag(&w.grant.grant_id)))
         .sign_with_keys(&impostor)
         .unwrap();
-        assert_eq!(accept_projection(&[forged], &w.grant, None), Accepted::Unchanged);
+        assert_eq!(
+            accept_projection(&[forged], &w.grant, None),
+            Accepted::Unchanged
+        );
     }
 
     #[test]
@@ -586,17 +726,32 @@ pub(crate) mod tests {
         let w = world();
         let old = projection_event(&w, &body(&w.grant.grant_id, 50, 10_000, false, json!([])));
         let new = projection_event(&w, &body(&w.grant.grant_id, 70, 10_000, false, json!([])));
-        let Accepted::Replace(p) = accept_projection(&[old.clone(), new], &w.grant, None) else { panic!() };
+        let Accepted::Replace(p) = accept_projection(&[old.clone(), new], &w.grant, None) else {
+            panic!()
+        };
         assert_eq!(p.frontier.published_at, 70);
-        assert_eq!(accept_projection(&[old], &w.grant, Some(&p)), Accepted::Unchanged);
+        assert_eq!(
+            accept_projection(&[old], &w.grant, Some(&p)),
+            Accepted::Unchanged
+        );
         let rev = projection_event(&w, &body(&w.grant.grant_id, 80, 10_000, true, json!([])));
-        assert_eq!(accept_projection(&[rev], &w.grant, Some(&p)), Accepted::Revoked);
+        assert_eq!(
+            accept_projection(&[rev], &w.grant, Some(&p)),
+            Accepted::Revoked
+        );
     }
 
     #[test]
     fn pairing_links_are_owner_only_with_three_caps() {
         let app = Keys::generate().public_key();
-        let l = pairing_links(&app, "Twang Thang", "wss://relay.damus.io", 1000, &fresh_challenge()).unwrap();
+        let l = pairing_links(
+            &app,
+            "Twang Thang",
+            "wss://relay.damus.io",
+            1000,
+            &fresh_challenge(),
+        )
+        .unwrap();
         assert!(l.uri.starts_with("signet-grant://pair?v=2&app="));
         assert!(l.uri.contains("&name=Twang+Thang&"));
         assert!(l.uri.contains("&dir=owner&"));

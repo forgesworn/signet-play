@@ -222,7 +222,11 @@ impl Store {
     fn keep_bad(&self, name: &str, keep: bool) {
         let from = self.path(name);
         for n in 1..=CORRUPT_KEEP {
-            let bad = if n == 1 { format!("{name}.bad") } else { format!("{name}.bad-{n}") };
+            let bad = if n == 1 {
+                format!("{name}.bad")
+            } else {
+                format!("{name}.bad-{n}")
+            };
             let to = self.path(&bad);
             if std::fs::symlink_metadata(&to).is_ok() {
                 continue;
@@ -237,7 +241,10 @@ impl Store {
                     log::warn!("[signet] {name} could not be read; set aside as {bad}");
                     self.sync_dir();
                 }
-                Err(e) => log::warn!("[signet] {name} could not be read, nor set aside: {}", e.kind()),
+                Err(e) => log::warn!(
+                    "[signet] {name} could not be read, nor set aside: {}",
+                    e.kind()
+                ),
             }
             return;
         }

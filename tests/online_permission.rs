@@ -349,7 +349,10 @@ fn a_fresh_link_for_the_remaining_wait_replaces_the_old_ask_and_keeps_the_clock(
     // A fresh link that waits only what is left (here: 400 ms).
     let new = s.ask_online_permission_within(Duration::from_millis(400));
     waiting(&new);
-    assert_ne!(q(old.app_link(), "challenge"), q(new.app_link(), "challenge"));
+    assert_ne!(
+        q(old.app_link(), "challenge"),
+        q(new.app_link(), "challenge")
+    );
     // Only the newest ask's answer counts.
     approve(&net, old.app_link(), &persona);
     assert!(matches!(last(&old), PermissionEvent::Failed { .. }));

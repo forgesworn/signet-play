@@ -1183,7 +1183,9 @@ impl Signet {
         }
         let link_relays = usable_link_relays(link);
         if link_relays.is_empty() {
-            return Task::ready(Err("That friend link names no relay this phone can use.".into()));
+            return Task::ready(Err(
+                "That friend link names no relay this phone can use.".into()
+            ));
         }
         let Some(att) = self.attestation_json() else {
             let msg = if self.attestation().is_some() {
