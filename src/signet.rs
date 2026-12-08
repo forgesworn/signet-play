@@ -26,8 +26,8 @@ use tokio::task::AbortHandle;
 
 mod friend;
 pub mod permission;
-pub mod signin;
 pub mod sharing;
+pub mod signin;
 
 pub use friend::{
     FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello, LiveFriendLink, MAX_HELLOS_PER_LINK,
@@ -768,7 +768,9 @@ impl Signet {
                 let had = store.exists(store::SNAPSHOT);
                 let snapshot = store.load::<Snapshot>(store::SNAPSHOT);
                 if had && snapshot.is_none() {
-                    log::warn!("[signet] the contacts copy cannot be read; its blocks apply again at the next contacts sync");
+                    log::warn!(
+                        "[signet] the contacts copy cannot be read; its blocks apply again at the next contacts sync"
+                    );
                 }
                 st.snapshot = snapshot.filter(|s| s.projection.grant_id == g.grant_id);
                 st.grant = Some(g);
@@ -788,7 +790,9 @@ impl Signet {
             Loaded::Ok(_) => store.remove(store::KEPT_BLOCKS),
             // Left where it is: its blocks cannot be read, but they are not thrown away.
             Loaded::Damaged => {
-                log::warn!("[signet] the kept blocks cannot be read; they do not apply until they can")
+                log::warn!(
+                    "[signet] the kept blocks cannot be read; they do not apply until they can"
+                )
             }
             Loaded::Absent => {}
         }

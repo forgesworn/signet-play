@@ -56,14 +56,14 @@ pub use decented_invite::{FriendLink, InviteError as FriendLinkError};
 pub use invite::{Invite, InviteError, InvitePayload};
 pub use played_with::{BookError, PlayedWithBook, PlayedWithEntry};
 pub use signet::permission;
-pub use signet::signin;
 pub use signet::sharing;
+pub use signet::signin;
 pub use signet::{
-    FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello, LiveFriendLink, MAX_HELLOS_PER_LINK, MAX_HELLOS_PER_SENDER,
-    MAX_LIVE_LINKS, MAX_PENDING, PendingFriendLink,
-    ContactsPairing, DEFAULT_RELAYS, InviteInbox, PAIRING_LINK_MAX_AGE_SECS, PairingEvent,
-    PermissionAsk, PermissionEvent, RUNTIME_KEY_USED, RelayOutcome, RetractEvent, RetractReport, Retraction, SignIn, SignInEvent,
-    SignInRefusal, SignOutOutcome, Signet, SignetConfig, normalize_relay_url,
+    ContactsPairing, DEFAULT_RELAYS, FRIEND_REPLY_RUMOR_KIND, FriendEvent, FriendHello,
+    InviteInbox, LiveFriendLink, MAX_HELLOS_PER_LINK, MAX_HELLOS_PER_SENDER, MAX_LIVE_LINKS,
+    MAX_PENDING, PAIRING_LINK_MAX_AGE_SECS, PairingEvent, PendingFriendLink, PermissionAsk,
+    PermissionEvent, RUNTIME_KEY_USED, RelayOutcome, RetractEvent, RetractReport, Retraction,
+    SignIn, SignInEvent, SignInRefusal, SignOutOutcome, Signet, SignetConfig, normalize_relay_url,
     pairing_link_is_stale,
 };
 
