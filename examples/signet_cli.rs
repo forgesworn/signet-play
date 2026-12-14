@@ -200,7 +200,7 @@ fn main() {
             let r = if cmd == "befriend" {
                 book.befriend(&pk, now())
             } else {
-                book.unfriend(&pk)
+                book.unfriend(&pk, now())
             };
             println!("{r:?}");
         }

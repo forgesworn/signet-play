@@ -105,6 +105,9 @@ pub struct PendingFriendLink {
     pub relays: Vec<String>,
     /// When the link, and so this record, lapses (unix seconds).
     pub exp: u64,
+    /// When you used the link (unix seconds). A reply counts only if you
+    /// have not unfriended its sender since.
+    pub created_at: u64,
 }
 
 /// Someone used one of your links and waits for your tap.
@@ -307,6 +310,9 @@ struct PendingRec {
     link: String,
     relays: Vec<String>,
     exp: u64,
+    /// Missing in a file from before it was kept: 0, the oldest it can be.
+    #[serde(default)]
+    created_at: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -402,6 +408,7 @@ pub(super) fn load(
                 link: hex32(&r.link)?,
                 relays: clean_inbox_relays(&r.relays),
                 exp: r.exp,
+                created_at: r.created_at,
             })
         })
         .filter(|p| p.exp > now)
@@ -487,6 +494,7 @@ impl Inner {
                     link: hex::encode(p.link),
                     relays: p.relays.clone(),
                     exp: p.exp,
+                    created_at: p.created_at,
                 })
                 .collect(),
             handled: f.handled.iter().map(hex::encode).collect(),
@@ -792,6 +800,10 @@ async fn deliver_owed(inner: &Arc<Inner>, o: &Owed) -> Result<(), String> {
 /// that link's hash. Then the sender goes into the book as a friend
 /// ([`PlayedWithBook::record_link`]), the pending record
 /// goes, and [`FriendEvent::Added`] is queued. Anything else is dropped.
+///
+/// A reply from someone the player has unfriended since the link was used
+/// adds nobody (only the player's own tap undoes an unfriend); its pending
+/// record goes too.
 pub(super) fn accept_reply(inner: &Inner, book: &PlayedWithBook, gift: UnwrappedGift, now: u64) {
     let rumor = gift.rumor;
     if rumor.kind != Kind::Custom(FRIEND_REPLY_RUMOR_KIND) || rumor.pubkey != gift.sender {
@@ -804,7 +816,7 @@ pub(super) fn accept_reply(inner: &Inner, book: &PlayedWithBook, gift: Unwrapped
     let Ok(info) = verify_attestation(app, reply.attestation.as_bytes(), &gift.sender, now) else {
         return;
     };
-    {
+    let asked_at = {
         let st = inner.lock();
         if !st.accepting_invites()
             || st.persona != Some(book.owner())
@@ -813,15 +825,31 @@ pub(super) fn accept_reply(inner: &Inner, book: &PlayedWithBook, gift: Unwrapped
         {
             return;
         }
-        let waiting = st
+        let pending = st
             .friends
             .pending
             .iter()
-            .any(|p| p.to == gift.sender && p.link == reply.link && p.exp > now);
-        if !waiting {
+            .find(|p| p.to == gift.sender && p.link == reply.link && p.exp > now);
+        let Some(pending) = pending else {
             log::debug!("[signet friend] reply without a pending link; dropped");
             return;
-        }
+        };
+        pending.created_at
+    };
+    let unfriended_since = book
+        .by_persona(&info.persona)
+        .and_then(|e| e.unfriended_at)
+        .is_some_and(|at| at >= asked_at);
+    if unfriended_since {
+        log::debug!(
+            "[signet friend] reply from someone unfriended since the link was used; dropped"
+        );
+        let mut st = inner.lock();
+        st.friends
+            .pending
+            .retain(|p| !(p.to == gift.sender && p.link == reply.link));
+        inner.save_friends(&st);
+        return;
     }
     let entry = match book.record_link(
         &reply.attestation,
@@ -1231,6 +1259,7 @@ impl Signet {
                 link: hash,
                 relays: link_relays.clone(),
                 exp: link.exp,
+                created_at: now,
             });
             let skip = p.len().saturating_sub(MAX_PENDING);
             p.drain(..skip);
@@ -1292,6 +1321,7 @@ mod tests {
             link: link.hash(),
             relays: vec![],
             exp: link.exp,
+            created_at: 1_000,
         });
         assert!(!fs.prune(link.exp - 1));
         assert_eq!((fs.live.len(), fs.pending.len()), (1, 1));

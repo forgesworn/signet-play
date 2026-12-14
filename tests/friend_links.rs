@@ -135,6 +135,47 @@ fn a_link_is_used_accepted_and_both_books_gain_each_other() {
 }
 
 #[test]
+fn a_reply_to_a_link_used_before_an_unfriend_does_not_add_them_back() {
+    let net = FakeNetwork::new();
+    let (a, b) = (player(&net, "fl-unf-a"), player(&net, "fl-unf-b"));
+    let link = a.s.create_friend_link().unwrap();
+    let inbox = b.s.inbox();
+    // B uses A's link; A does not answer yet.
+    b.s.use_friend_link(&link).wait(T).unwrap().unwrap();
+    let hello = wait_for(T, "hello", || a.s.friend_hellos().into_iter().next());
+    // Meanwhile they play, B adds A by tap, then thinks better of it.
+    meet(&b, &a, "A");
+    let book = b.s.played_with().unwrap();
+    assert_eq!(book.unfriend(&a.persona.public_key(), now()), Ok(true));
+
+    // A accepts the waiting hello: the reply reaches B and adds nobody.
+    a.s.accept_hello(&hello.id).wait(T).unwrap().unwrap();
+    wait_for(T, "the request to be dropped", || {
+        b.s.pending_friend_links().is_empty().then_some(())
+    });
+    assert!(b.s.take_friend_events().is_empty());
+    assert!(!entry_of(&b, &a).is_friend(), "only B's own tap undoes it");
+    assert!(inbox.poll().is_none());
+
+    // A new link used after the unfriend is B asking again, and counts.
+    let again = a.s.create_friend_link().unwrap();
+    // Put the unfriend clearly before the new request (both would otherwise
+    // fall in the same second, which is read as "unfriended since").
+    assert_eq!(book.befriend(&a.persona.public_key(), now() - 20), Ok(true));
+    assert_eq!(book.unfriend(&a.persona.public_key(), now() - 10), Ok(true));
+    b.s.use_friend_link(&again).wait(T).unwrap().unwrap();
+    let hello = wait_for(T, "second hello", || a.s.friend_hellos().into_iter().next());
+    a.s.accept_hello(&hello.id).wait(T).unwrap().unwrap();
+    match added(&b) {
+        FriendEvent::Added { persona, .. } => assert_eq!(persona, a.persona.public_key()),
+    }
+    let e = entry_of(&b, &a);
+    assert!(e.is_friend());
+    assert_eq!(e.unfriended_at, None);
+    assert!(b.s.pending_friend_links().is_empty());
+}
+
+#[test]
 fn declining_sends_nothing_and_is_not_asked_again() {
     let net = FakeNetwork::new();
     let (a, b) = (player(&net, "fd-a"), player(&net, "fd-b"));

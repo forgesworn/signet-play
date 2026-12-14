@@ -50,8 +50,8 @@ played with there. From 0.9.0:
   `record_link` (a friend link both sides accepted) makes a `Friend`, promoting
   a `Played` entry and keeping its games.
 - `befriend(persona, now)` is the one-tap "Add friend" on a played-with entry;
-  `unfriend(persona)` puts a friend back to `Played` and keeps the history.
-  `forget` still deletes. `befriend` is local: it decides whose invites this
+  `unfriend(persona, now)` puts a friend back to `Played` and keeps the
+  history. `forget` still deletes. `befriend` is local: it decides whose invites this
   install admits. For the other person to admit yours, they must add you too,
   so the game still sends its friend link or hello as before.
 - `friends()` and `played_only()` list the two groups, most recently played
@@ -59,17 +59,27 @@ played with there. From 0.9.0:
 - The invite inbox admits friends only. Someone only played with gets
   `InviteError::NotAFriend` and is dropped silently, like a stranger.
   `Signet::still_admits` is false after an `unfriend`.
+- An `unfriend` holds until the player undoes it. A friend link of theirs
+  that you used before it, and that they answer afterwards, adds nobody
+  (`PlayedWithEntry::unfriended_at` and `PendingFriendLink::created_at` are
+  compared). "Add friend", or using their link again, makes them a friend.
 - The book keeps at most 500 entries. When full, the least recently played
-  `Played` entry goes first; a friend goes only when the book holds nothing
-  but friends. A new co-player in a book full of friends is not kept.
+  entry goes first among the `Played` ones and the friends carried over from
+  a version 1 book (`PlayedWithEntry::carried_over`). A friend who was added
+  (by link or by tap) goes only to make room for another friend, so a new
+  co-player in a book full of those is not kept.
 - The file format is version 2. A version 1 file is read with **every entry a
-  friend** and rewritten as version 2 at once.
+  friend** and rewritten as version 2 at once. An entry in a version 2 file
+  that has no relation is read as `Played`.
 
 That last choice is deliberately conservative: a v1 book cannot tell people
 added through friend links from people only played with, and demoting them
 would silently stop invites people rely on today. From the upgrade on, new
-co-players are `Played`; a player can `unfriend` anyone carried over. A
-stricter migration is possible (v1 entries with `games == 0`, which can only
+co-players are `Played`; a player can `unfriend` anyone carried over. Those
+carried over who have played (`carried_over()`: nobody added them by hand)
+still make room for new people when the book is full, as every entry did
+before, so a book that was full at the upgrade goes on taking new co-players.
+A stricter migration is possible (v1 entries with `games == 0`, which can only
 have come from a friend link, become friends, the rest `Played`) if the owner
 prefers it.
 

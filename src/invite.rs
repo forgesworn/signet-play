@@ -732,7 +732,7 @@ mod tests {
         .unwrap();
         assert!(book.by_persona(&persona.public_key()).unwrap().is_friend());
         // "Unfriend": dropped again.
-        assert_eq!(book.unfriend(&persona.public_key()), Ok(true));
+        assert_eq!(book.unfriend(&persona.public_key(), now), Ok(true));
         assert_eq!(
             admit(APP, &book, &rekeyed, &never, now),
             Err(InviteError::NotAFriend)

@@ -33,8 +33,10 @@ use crate::attestation::{AttestationError, created_at_of, verify_attestation};
 use crate::contacts_wire::sanitize_wire_text;
 use crate::store::Store;
 
-/// Most entries kept; past this the least recently played entry that is not a
-/// friend is dropped (a friend only when the book holds nothing but friends).
+/// Most entries kept; past this the least recently played entry is dropped
+/// that is not a friend, or is a friend nobody added by hand (see
+/// [`PlayedWithEntry::carried_over`]); a friend who was added is dropped only
+/// to make room for another friend.
 pub const MAX_ENTRIES: usize = 500;
 /// Most inbox relays kept per entry.
 pub const MAX_INBOX_RELAYS: usize = 3;
@@ -62,11 +64,12 @@ pub enum Relation {
 }
 
 impl Relation {
-    /// The relation of an entry saved without one: a v1 book could not tell
-    /// friends from people only played with, so every such entry is kept a
-    /// friend (invites they could send before the upgrade keep arriving).
+    /// The relation of an entry saved without one: only played with, so a
+    /// file that lost the field admits nobody's invites. A v1 book, which
+    /// never had the field, is made all friends where it is opened
+    /// ([`PlayedWithBook::open`]), not here.
     fn unrecorded() -> Relation {
-        Relation::Friend
+        Relation::Played
     }
 }
 
@@ -94,13 +97,18 @@ pub struct PlayedWithEntry {
     /// not played with you yet.
     pub games: u32,
     /// Played with only, or a friend. Only a friend's invites are admitted.
-    /// Missing in a saved entry (a v1 book): [`Relation::Friend`].
+    /// Missing in a saved entry: [`Relation::Played`].
     #[serde(default = "Relation::unrecorded")]
     pub relation: Relation,
     /// Unix seconds of when they became a friend. `None` for someone only
     /// played with, and for a friend carried over from a v1 book.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friend_since: Option<u64>,
+    /// Unix seconds of when you last took them off your friends
+    /// ([`PlayedWithBook::unfriend`]); `None` again once they are a friend.
+    /// A friend link you used before that moment no longer adds them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfriended_at: Option<u64>,
 }
 
 impl PlayedWithEntry {
@@ -115,6 +123,15 @@ impl PlayedWithEntry {
     /// Whether they are a friend (their invites are admitted).
     pub fn is_friend(&self) -> bool {
         self.relation == Relation::Friend
+    }
+
+    /// A friend only because a v1 book could not say otherwise: carried over
+    /// with games played and never added by hand. (One carried over with no
+    /// game can only have come from a friend link, so is a friend for sure.)
+    /// When the book is full such an entry makes room for a new person, as
+    /// every entry did in v1.
+    pub fn carried_over(&self) -> bool {
+        self.is_friend() && self.friend_since.is_none() && self.games > 0
     }
 }
 
@@ -265,23 +282,33 @@ pub(crate) fn supersedes(held: &str, new_attestation: &str, different: bool) -> 
     if different { new > old } else { new >= old }
 }
 
-/// Drop entries until at most [`MAX_ENTRIES`] are left. Someone only played
-/// with goes before any friend; within each, the least recently played goes
-/// first, and `latest` (the persona just recorded) only after all others of
-/// its relation. So a stranger never pushes a friend out: a new played-with
-/// entry in a book full of friends is itself dropped.
+/// Drop entries until at most [`MAX_ENTRIES`] are left, in this order, the
+/// least recently played first within each step (`latest` is the persona
+/// just recorded):
+///
+/// 1. people only played with, other than `latest`, together with friends
+///    carried over from a v1 book ([`PlayedWithEntry::carried_over`]), so a
+///    book that was full before the upgrade still takes new people;
+/// 2. `latest`, when only played with;
+/// 3. friends who were added, `latest` last.
+///
+/// So a stranger never pushes out a friend the player added: a new
+/// played-with entry in a book full of those is itself dropped.
 fn evict(entries: &mut Vec<PlayedWithEntry>, latest: Option<&str>) {
     while entries.len() > MAX_ENTRIES {
         let drop_at = entries
             .iter()
             .enumerate()
             .min_by_key(|(_, e)| {
-                (
-                    e.is_friend(),
-                    latest == Some(e.persona.as_str()),
-                    e.last_played,
-                    e.first_played,
-                )
+                let is_latest = latest == Some(e.persona.as_str());
+                let step = match (e.is_friend(), is_latest) {
+                    (false, false) => 1,
+                    (true, false) if e.carried_over() => 1,
+                    (false, true) => 2,
+                    (true, false) => 3,
+                    (true, true) => 4,
+                };
+                (step, e.last_played, e.first_played)
             })
             .map(|(i, _)| i);
         match drop_at {
@@ -414,9 +441,11 @@ impl PlayedWithBook {
     /// relation (a friend stays a friend). Make a friend with
     /// [`PlayedWithBook::befriend`] or [`PlayedWithBook::record_link`].
     ///
-    /// Past [`MAX_ENTRIES`] the least recently played entry that is not a
-    /// friend is dropped; in a book full of friends that is the new entry
-    /// itself (the call still succeeds, and the entry returned is not kept).
+    /// Past [`MAX_ENTRIES`] the least recently played entry is dropped that
+    /// is not a friend, or is a friend carried over from a v1 book
+    /// ([`PlayedWithEntry::carried_over`]). In a book full of friends who
+    /// were added, it is the new entry itself (the call still succeeds, and
+    /// the entry returned is not kept).
     pub fn record(
         &self,
         attestation_json: &str,
@@ -495,6 +524,7 @@ impl PlayedWithBook {
                 if !e.is_friend() {
                     e.relation = Relation::Friend;
                     e.friend_since = Some(now);
+                    e.unfriended_at = None;
                 }
             } else {
                 e.games = e.games.saturating_add(1);
@@ -518,6 +548,7 @@ impl PlayedWithBook {
                     Relation::Played
                 },
                 friend_since: link.then_some(now),
+                unfriended_at: None,
             };
             entries.push(e.clone());
             e
@@ -611,8 +642,12 @@ impl PlayedWithBook {
     /// No longer a friend: back to [`Relation::Played`] (their invites are
     /// dropped), keeping the games played. [`PlayedWithBook::forget`] removes
     /// them altogether. `Ok(true)` when they were a friend.
-    pub fn unfriend(&self, persona: &PublicKey) -> Result<bool, BookError> {
-        self.set_relation(persona, Relation::Played, 0)
+    ///
+    /// `now` is kept as [`PlayedWithEntry::unfriended_at`]: a friend link of
+    /// theirs you used before it and they answer afterwards does not add
+    /// them back. Using their link again, or "Add friend", does.
+    pub fn unfriend(&self, persona: &PublicKey, now: u64) -> Result<bool, BookError> {
+        self.set_relation(persona, Relation::Played, now)
     }
 
     fn set_relation(&self, persona: &PublicKey, to: Relation, now: u64) -> Result<bool, BookError> {
@@ -627,6 +662,7 @@ impl PlayedWithBook {
         }
         e.relation = to;
         e.friend_since = (to == Relation::Friend).then_some(now);
+        e.unfriended_at = (to == Relation::Played).then_some(now);
         Self::save(&g, &entries)?;
         g.entries = entries;
         Ok(true)
@@ -1386,15 +1422,31 @@ mod tests {
         let again = PlayedWithBook::open(&dir, &me.public_key(), APP);
         assert_eq!(names(again.friends()), ["A"]);
         // Unfriend: back to played with, history kept.
-        assert_eq!(book.unfriend(&pa), Ok(true));
-        assert_eq!(book.unfriend(&pa), Ok(false));
+        assert_eq!(book.unfriend(&pa, NOW + 5), Ok(true));
+        assert_eq!(book.unfriend(&pa, NOW + 6), Ok(false));
         let e = book.by_persona(&pa).unwrap();
         assert_eq!(
-            (e.relation, e.friend_since, e.games),
-            (Relation::Played, None, 2)
+            (e.relation, e.friend_since, e.unfriended_at, e.games),
+            (Relation::Played, None, Some(NOW + 5), 2)
         );
         assert_eq!(names(book.played_only()), ["A", "B"]);
         assert!(book.friends().is_empty());
+        // When it happened survives a reopen, and playing again keeps it.
+        let again = PlayedWithBook::open(&dir, &me.public_key(), APP);
+        assert_eq!(again.by_persona(&pa).unwrap().unfriended_at, Some(NOW + 5));
+        assert_eq!(
+            record_at(&again, &a, "A", NOW + 7).unfriended_at,
+            Some(NOW + 5)
+        );
+        // A friend again, by tap or by link: it is cleared.
+        assert_eq!(again.befriend(&pa, NOW + 8), Ok(true));
+        assert_eq!(again.by_persona(&pa).unwrap().unfriended_at, None);
+        assert_eq!(again.unfriend(&pa, NOW + 9), Ok(true));
+        let e = link_at(&again, &a, "A", NOW + 10);
+        assert_eq!(
+            (e.relation, e.friend_since, e.unfriended_at),
+            (Relation::Friend, Some(NOW + 10), None)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1494,15 +1546,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn a_v1_book_is_read_as_all_friends_and_rewritten_as_v2() {
-        let dir = temp_dir("v1");
-        let (book, me) = open(&dir);
-        let (a, b) = (Guest::new(), Guest::new());
-        record_at(&book, &a, "A", NOW);
-        record_at(&book, &b, "B", NOW + 1);
-        link_at(&book, &Guest::new(), "C", NOW + 2);
-        // Write the file as a v1 book would have: no relation, no friend_since.
+    /// Rewrite the book's file as a v1 book would have left it: no relation,
+    /// no friend_since.
+    fn make_v1(dir: &Path, me: &Keys) {
         let file = dir.join(file_name(&me.public_key()));
         let mut v: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -1513,6 +1559,122 @@ mod tests {
             o.remove("friend_since");
         }
         std::fs::write(&file, v.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_full_book_from_v1_still_takes_new_people() {
+        let dir = temp_dir("cap-v1");
+        let (book, me) = open(&dir);
+        // A v1 book at the cap: the oldest entry came from a friend link and
+        // never played; the rest are people played with, oldest first.
+        let linked = Guest::new();
+        link_at(&book, &linked, "linked", NOW);
+        let players: Vec<Guest> = (0..MAX_ENTRIES - 1).map(|_| Guest::new()).collect();
+        for (i, g) in players.iter().enumerate() {
+            record_at(&book, g, "p", NOW + 1 + i as u64);
+        }
+        make_v1(&dir, &me);
+        let book = PlayedWithBook::open(&dir, &me.public_key(), APP);
+        assert_eq!(
+            book.friends().len(),
+            MAX_ENTRIES,
+            "all carried over as friends"
+        );
+        let has = |g: &Guest| book.by_persona(&g.persona.public_key()).is_some();
+        assert!(
+            book.by_persona(&players[0].persona.public_key())
+                .unwrap()
+                .carried_over()
+        );
+        assert!(
+            !book
+                .by_persona(&linked.persona.public_key())
+                .unwrap()
+                .carried_over()
+        );
+
+        // Someone new is kept; the least recently played carried-over entry
+        // makes room, not the one that can only have been a friend link.
+        let stranger = Guest::new();
+        record_at(&book, &stranger, "s", NOW + 10_000);
+        assert_eq!(book.len(), MAX_ENTRIES);
+        assert!(has(&stranger));
+        assert_eq!(book.played_only().len(), 1);
+        assert!(has(&linked));
+        assert!(!has(&players[0]));
+        assert!(has(&players[1]));
+
+        // The next new person pushes out the next oldest, not the stranger.
+        let second = Guest::new();
+        record_at(&book, &second, "s2", NOW + 10_001);
+        assert!(has(&second));
+        assert!(has(&stranger));
+        assert!(!has(&players[1]));
+        assert!(has(&players[2]));
+
+        // A carried-over entry the player unfriends and adds again was added
+        // by hand, and makes room for nobody but another friend.
+        let kept = players[2].persona.public_key();
+        assert_eq!(book.unfriend(&kept, NOW + 10_002), Ok(true));
+        assert_eq!(book.befriend(&kept, NOW + 10_003), Ok(true));
+        assert!(!book.by_persona(&kept).unwrap().carried_over());
+        for i in 0..3 {
+            record_at(&book, &Guest::new(), "more", NOW + 10_010 + i);
+        }
+        assert!(has(&players[2]));
+        assert!(!has(&players[5]));
+        assert!(has(&players[6]));
+        assert!(has(&linked));
+        assert_eq!(book.played_only().len(), 5);
+        assert_eq!(book.len(), MAX_ENTRIES);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_entry_saved_without_a_relation_is_not_a_friend() {
+        let dir = temp_dir("no-relation");
+        let (book, me) = open(&dir);
+        let (a, b) = (Guest::new(), Guest::new());
+        link_at(&book, &a, "A", NOW);
+        link_at(&book, &b, "B", NOW + 1);
+        // A current (v2) file in which one entry has lost its relation.
+        let file = dir.join(file_name(&me.public_key()));
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let lost = a.persona.public_key().to_hex();
+        for e in v["entries"].as_array_mut().unwrap() {
+            if e["persona"] == lost.as_str() {
+                e.as_object_mut().unwrap().remove("relation");
+            }
+        }
+        std::fs::write(&file, v.to_string()).unwrap();
+        let again = PlayedWithBook::open(&dir, &me.public_key(), APP);
+        assert_eq!(again.len(), 2);
+        assert!(
+            !again
+                .by_persona(&a.persona.public_key())
+                .unwrap()
+                .is_friend()
+        );
+        assert!(
+            again
+                .by_persona(&b.persona.public_key())
+                .unwrap()
+                .is_friend()
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_v1_book_is_read_as_all_friends_and_rewritten_as_v2() {
+        let dir = temp_dir("v1");
+        let (book, me) = open(&dir);
+        let (a, b) = (Guest::new(), Guest::new());
+        record_at(&book, &a, "A", NOW);
+        record_at(&book, &b, "B", NOW + 1);
+        link_at(&book, &Guest::new(), "C", NOW + 2);
+        make_v1(&dir, &me);
+        let file = dir.join(file_name(&me.public_key()));
 
         let again = PlayedWithBook::open(&dir, &me.public_key(), APP);
         assert_eq!(again.len(), 3);

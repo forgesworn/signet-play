@@ -220,7 +220,7 @@ fn only_a_friend_can_invite_not_everyone_you_played_with() {
     assert_eq!(shown.persona, alex.persona.public_key());
     assert!(bea.s.still_admits(&shown));
     // Unfriend: what is on screen is withdrawn, and the next is dropped.
-    assert_eq!(book.unfriend(&alex.persona.public_key()), Ok(true));
+    assert_eq!(book.unfriend(&alex.persona.public_key(), now()), Ok(true));
     assert!(!bea.s.still_admits(&shown));
     send(&alex, &bea);
     assert!(quiet(&inbox).is_none());
