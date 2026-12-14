@@ -751,3 +751,209 @@ pub fn give_contacts(net: &FakeNetwork, s: &Signet, contacts: Value) -> FakeRail
     );
     rail
 }
+
+// ─── A loopback websocket relay that can be cut off ─────────────────────────
+
+/// A NIP-01 relay on 127.0.0.1 (see [`serve_ws`]).
+pub struct WsRelay {
+    /// `ws://127.0.0.1:<port>`.
+    pub url: String,
+    offline: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl WsRelay {
+    /// What a phone does to a backgrounded app: every connection is dropped,
+    /// and no new one gets through. Events published to the hub meanwhile
+    /// are stored, as on a real relay.
+    pub fn cut(&self) {
+        self.offline.send_replace(true);
+    }
+
+    pub fn restore(&self) {
+        self.offline.send_replace(false);
+    }
+}
+
+/// Resolves when the relay is cut off. (A dropped [`WsRelay`] cuts nothing off.)
+async fn cut_off(gate: &mut tokio::sync::watch::Receiver<bool>) {
+    if gate.wait_for(|off| *off).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Serve NIP-01 on 127.0.0.1, backed by `net`'s hub for [`RELAY`].
+pub fn serve_ws(net: FakeNetwork, rt: &tokio::runtime::Runtime) -> WsRelay {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::sync::mpsc;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let (offline, gate) = tokio::sync::watch::channel(false);
+    rt.spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let mut gate = gate.clone();
+            if *gate.borrow_and_update() {
+                // Cut off: the dial fails.
+                continue;
+            }
+            let net = net.clone();
+            tokio::spawn(async move {
+                let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else {
+                    return;
+                };
+                let (mut sink, mut stream) = ws.split();
+                let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+                tokio::spawn(async move {
+                    while let Some(t) = out_rx.recv().await {
+                        if sink.send(Message::Text(t.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+                let relay = net.connect(&[RELAY.to_string()]);
+                let mut subs: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
+                loop {
+                    let msg = tokio::select! {
+                        m = stream.next() => m,
+                        // Cut off: the connection goes, unannounced.
+                        _ = cut_off(&mut gate) => None,
+                    };
+                    let Some(Ok(msg)) = msg else { break };
+                    let Message::Text(text) = msg else { continue };
+                    let Ok(Value::Array(a)) = serde_json::from_str::<Value>(&text) else {
+                        continue;
+                    };
+                    match a.first().and_then(|v| v.as_str()) {
+                        Some("EVENT") => {
+                            let Ok(ev) = serde_json::from_value::<nostr::Event>(a[1].clone())
+                            else {
+                                continue;
+                            };
+                            let ok = net.hub(RELAY).publish(&ev);
+                            let _ = out_tx.send(json!(["OK", ev.id.to_hex(), ok, ""]).to_string());
+                        }
+                        Some("REQ") => {
+                            let id = a[1].as_str().unwrap_or("").to_string();
+                            let filters: Vec<nostr::Filter> = a[2..]
+                                .iter()
+                                .filter_map(|f| serde_json::from_value(f.clone()).ok())
+                                .collect();
+                            let mut sub = relay.subscribe(filters);
+                            let tx = out_tx.clone();
+                            let sid = id.clone();
+                            let h = tokio::spawn(async move {
+                                while let Some(m) = sub.recv().await {
+                                    let frame = match m {
+                                        RelayMsg::Event(ev) => json!(["EVENT", sid, ev]),
+                                        RelayMsg::Eose => json!(["EOSE", sid]),
+                                    };
+                                    if tx.send(frame.to_string()).is_err() {
+                                        break;
+                                    }
+                                }
+                            });
+                            subs.push((id, h));
+                        }
+                        Some("CLOSE") => {
+                            let id = a[1].as_str().unwrap_or("");
+                            subs.retain(|(s, h)| {
+                                if s == id {
+                                    h.abort();
+                                }
+                                s != id
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                for (_, h) in subs {
+                    h.abort();
+                }
+            });
+        }
+    });
+    WsRelay {
+        url,
+        offline: Arc::new(offline),
+    }
+}
+
+/// Every relay URL is dialled at one loopback websocket relay, on `pool`
+/// (the flows insist on `wss://` names, which a loopback server has none of).
+pub struct Loopback {
+    pub to: String,
+    pub pool: Arc<decented_relays::RelayPool>,
+}
+
+impl Connector for Loopback {
+    fn connect(&self, _urls: &[String]) -> Arc<dyn Relay> {
+        decented_signet::relay::PoolConnector::new(self.pool.clone())
+            .connect(std::slice::from_ref(&self.to))
+    }
+}
+
+/// A pool whose backoff is `backoff` after every failure.
+pub fn pool_backing_off(backoff: Duration) -> Arc<decented_relays::RelayPool> {
+    Arc::new(decented_relays::RelayPool::with(
+        Vec::new(),
+        decented_relays::Schedule::new(vec![backoff], backoff),
+    ))
+}
+
+// ─── Counting who was told to reconnect ─────────────────────────────────────
+
+/// The in-memory network, noting each [`Relay::reconnect`] by the URLs of the
+/// connection it was asked of.
+#[derive(Clone)]
+pub struct Redials {
+    pub net: FakeNetwork,
+    pub asked: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl Redials {
+    pub fn new(net: &FakeNetwork) -> Redials {
+        Redials {
+            net: net.clone(),
+            asked: Arc::default(),
+        }
+    }
+
+    /// How many times a connection to exactly `url` was told to reconnect.
+    pub fn of(&self, url: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|u| u.as_slice() == [url]).count()
+    }
+}
+
+struct RedialRelay {
+    inner: Arc<dyn Relay>,
+    asked: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl Connector for Redials {
+    fn connect(&self, urls: &[String]) -> Arc<dyn Relay> {
+        Arc::new(RedialRelay {
+            inner: self.net.connect(urls),
+            asked: self.asked.clone(),
+        })
+    }
+}
+
+impl Relay for RedialRelay {
+    fn publish(&self, ev: &Event) {
+        self.inner.publish(ev)
+    }
+    fn subscribe(&self, filters: Vec<nostr::Filter>) -> Subscription {
+        self.inner.subscribe(filters)
+    }
+    fn urls(&self) -> Vec<String> {
+        self.inner.urls()
+    }
+    fn reconnect(&self) {
+        self.asked.lock().unwrap().push(self.inner.urls());
+        self.inner.reconnect();
+    }
+}

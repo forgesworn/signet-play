@@ -969,6 +969,171 @@ fn the_timeout_says_which_relay_it_was_listening_on() {
     );
 }
 
+/// Sign in with Signet on a loopback websocket relay whose backoff after a
+/// failure (a minute) outlasts the test: only a dial that does not wait for
+/// it can bring the listener back.
+fn open_on_loopback(
+    relay: &WsRelay,
+    tag: &str,
+    redial_every: Duration,
+) -> (Signet, std::path::PathBuf) {
+    let dir = temp_dir(tag);
+    let mut c = config(&dir);
+    c.signin_redial_every = redial_every;
+    let conn = Loopback {
+        to: relay.url.clone(),
+        pool: pool_backing_off(Duration::from_secs(60)),
+    };
+    let s = Signet::with_connector(c, Keys::generate(), Arc::new(conn));
+    (s, dir)
+}
+
+fn signed_in_without_a_bunker(si: &SignIn, persona: &Keys, within: Duration) {
+    let events = drain_sign_in(si, within);
+    assert_eq!(
+        events.last(),
+        Some(&SignInEvent::NoBunker {
+            persona: persona.public_key()
+        }),
+        "{events:?}"
+    );
+}
+
+/// What a phone does while My Signet is in front: a few seconds in, it cuts
+/// the game's network (recent Android blocks a backgrounded app; the
+/// open connection is aborted and every dial fails). The person approves
+/// meanwhile, so the answer reaches the relay with nobody listening. Back in
+/// the game, the flow has the relay dialled again without being asked, and the
+/// stored answer signs the person in.
+#[test]
+fn an_answer_sent_while_the_relay_was_cut_off_signs_in_once_it_is_back() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let net = FakeNetwork::new();
+    let relay = serve_ws(net.clone(), &rt);
+    let persona = Keys::generate();
+    let (s, dir) = open_on_loopback(&relay, "sws-cut", Duration::from_millis(100));
+    let si = s.sign_in_with_signet();
+    listening(&si);
+    assert!(si.listening());
+
+    relay.cut();
+    wait_for(T, "the drop to be noticed", || {
+        (!si.listening()).then_some(())
+    });
+    answer(&net, si.app_link(), &Answer::good(&persona).name("Ada"));
+    // Several dials fail; nothing is given up.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(si.poll(), None);
+    assert!(!si.listening());
+
+    relay.restore();
+    signed_in_without_a_bunker(&si, &persona, Duration::from_secs(5));
+    assert_eq!(s.persona(), Some(persona.public_key()));
+    assert_eq!(s.display_name().as_deref(), Some("Ada"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// With the flow's own redial off, a relay that failed is left alone for its
+/// backoff, and the answer waits on the relay. [`SignIn::reconnect`] (the
+/// app, back in the foreground) has it dialled at once.
+#[test]
+fn reconnect_listens_again_at_once_whatever_the_backoff() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let net = FakeNetwork::new();
+    let relay = serve_ws(net.clone(), &rt);
+    let persona = Keys::generate();
+    let (s, dir) = open_on_loopback(&relay, "sws-reconnect", Duration::ZERO);
+    let si = s.sign_in_with_signet();
+    si.reconnect(); // nothing listens yet: a no-op, not a panic
+    listening(&si);
+
+    relay.cut();
+    wait_for(T, "the drop to be noticed", || {
+        (!si.listening()).then_some(())
+    });
+    answer(&net, si.app_link(), &Answer::good(&persona));
+    relay.restore();
+    // The relay is back, but nothing dials it: the backoff has a minute to run.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(si.poll(), None);
+    assert!(!si.listening());
+
+    si.reconnect();
+    signed_in_without_a_bunker(&si, &persona, Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A connection the phone cut without telling the app still reads as up.
+/// [`SignIn::reconnect`] drops it and listens afresh, and the answer the dead
+/// connection never delivered arrives on the new one.
+#[test]
+fn reconnect_replaces_a_connection_that_still_looks_alive() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let net = FakeNetwork::new();
+    let relay = serve_ws(net.clone(), &rt);
+    let persona = Keys::generate();
+    let (s, dir) = open_on_loopback(&relay, "sws-fresh", Duration::ZERO);
+    let si = s.sign_in_with_signet();
+    listening(&si);
+    let before = net.hub(RELAY).reqs().len();
+    si.reconnect();
+    wait_for(T, "a fresh request", || {
+        (net.hub(RELAY).reqs().len() > before && si.listening()).then_some(())
+    });
+    answer(&net, si.app_link(), &Answer::good(&persona));
+    signed_in_without_a_bunker(&si, &persona, Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The flow asks for a dial only while its relay is down, and only of the
+/// relay it listens on. Once the answer is in, the connection to the bunker's
+/// relays is told to dial at once too: a backoff they earned while the phone
+/// had the app cut off must not hold up the one-shot secret.
+#[test]
+fn only_the_listening_relay_is_redialled_and_the_bunker_is_dialled_at_once() {
+    let net = FakeNetwork::new();
+    let persona = Keys::generate();
+    let bunker = Keys::generate();
+    let signer = FakeMySignet::bunker(
+        &net,
+        persona.clone(),
+        bunker.clone(),
+        Some("one-shot-secret"),
+    );
+    let redials = Redials::new(&net);
+    let dir = temp_dir("sws-redials");
+    let mut c = config(&dir);
+    c.signin_relays = vec![A.into()];
+    c.signin_redial_every = Duration::from_millis(50);
+    let s = Signet::with_connector(c, Keys::generate(), Arc::new(redials.clone()));
+    let si = s.sign_in_with_signet();
+    listening(&si);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(redials.of(A), 0, "a relay that is up is left alone");
+
+    net.hub(A).drop_connections("Connection reset");
+    wait_for(T, "redials", || (redials.of(A) >= 3).then_some(()));
+    assert_eq!(redials.of(RELAY), 0);
+
+    answer_on(
+        &net,
+        si.app_link(),
+        &Answer::good(&persona).bunker_for(&bunker, "one-shot-secret"),
+        A,
+    );
+    let events = drain_sign_in(&si, T);
+    assert!(
+        matches!(events.last(), Some(SignInEvent::Attested { .. })),
+        "{events:?}"
+    );
+    assert_eq!(redials.of(RELAY), 1, "the bunker's connection, once");
+    let settled = redials.of(A);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(redials.of(A), settled, "nothing is dialled once it is over");
+    drop(signer);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A persona that signed in without a bunker has no session, and starting a
 /// contacts pairing or an invite inbox is refused for it.
 #[test]

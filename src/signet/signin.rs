@@ -450,6 +450,20 @@ pub fn judge(req: &Request, wrap: &Event, now: u64) -> Verdict {
 /// goes out on it, or the next candidate is tried.
 pub const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// How often a relay that went down after the link went out is dialled again
+/// while the answer is awaited ([`crate::SignetConfig::signin_redial_every`]).
+/// A phone cuts a game's network a few seconds after My Signet comes to the
+/// front, and the game is back in front only when the person returns: this
+/// is how long they then wait for the listener.
+pub const REDIAL_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// After this many such dials in one attempt (a minute of trouble, at
+/// [`REDIAL_EVERY`]) the gap grows by [`REDIAL_SLOW_FACTOR`]: a relay that is
+/// really gone, or that keeps dropping the connection, is not dialled every
+/// two seconds for the whole wait.
+pub const REDIAL_FAST: u32 = 30;
+/// See [`REDIAL_FAST`].
+pub const REDIAL_SLOW_FACTOR: u32 = 5;
+
 /// The relays a sign-in tries, in order: `defaults` first, in their own order,
 /// then any other relay of the player's, in their order. Compared (and
 /// returned) as [`decented_relays::normalize_relay_url`] writes them, so a

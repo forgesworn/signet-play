@@ -91,6 +91,15 @@ pub struct SignetConfig {
     pub signin_open_wait: Duration,
     /// How long sign-in waits for the person to approve in My Signet.
     pub pairing_timeout: Duration,
+    /// While an answer from My Signet is awaited
+    /// ([`Signet::sign_in_with_signet`], [`Signet::ask_online_permission`])
+    /// and the relay it is awaited on is down, dial that relay again this
+    /// often, whatever backoff the relay has earned. A phone cuts a game's
+    /// network while My Signet is in front; this is what brings the listener
+    /// back, and with it the stored answer, once the game returns. After
+    /// [`signin::REDIAL_FAST`] such dials in one attempt the gap is
+    /// [`signin::REDIAL_SLOW_FACTOR`] times longer. Zero turns it off.
+    pub signin_redial_every: Duration,
     /// The reason My Signet shows (labelled "The app says:") when
     /// [`Signet::ask_online_permission`] asks for online play: 1-200
     /// characters, refused (never cut) when longer. `None` turns that ask off.
@@ -127,6 +136,7 @@ impl SignetConfig {
             signin_relays: Vec::new(),
             signin_open_wait: signin::OPEN_WAIT,
             pairing_timeout: Duration::from_secs(180),
+            signin_redial_every: signin::REDIAL_EVERY,
             permission_reason: None,
             permission_wait: Duration::from_secs(permission::PERMISSION_WAIT_SECS),
             request_timeout: Duration::from_secs(120),
@@ -336,12 +346,36 @@ pub enum SignInEvent {
     },
 }
 
+/// What a flow that waits for My Signet's answer on one relay shares with
+/// its handle ([`SignIn`], [`PermissionAsk`]): the relay it listens on and
+/// that subscription's status, both set once it is open.
+#[derive(Default)]
+struct Listening {
+    relay: OnceLock<std::sync::Weak<dyn Relay>>,
+    status: OnceLock<watch::Receiver<crate::relay::SubStatus>>,
+}
+
+impl Listening {
+    fn reconnect(&self) {
+        if let Some(relay) = self.relay.get().and_then(std::sync::Weak::upgrade) {
+            relay.reconnect();
+        }
+    }
+
+    fn is(&self, want: impl Fn(&crate::relay::SubStatus) -> bool) -> bool {
+        self.status.get().is_some_and(|s| want(&s.borrow()))
+    }
+}
+
 /// One sign-in attempt. Dropping it before `Connected` cancels it.
 pub struct SignIn {
     uri: String,
     /// Set once. For Sign in with Signet it is set only after a relay has
     /// confirmed the subscription (just before [`SignInEvent::AwaitingApproval`]).
     app_link: Arc<OnceLock<String>>,
+    /// The way back to the listening relay (Sign in with Signet only; set
+    /// with the link).
+    live: Arc<Listening>,
     rx: Mutex<mpsc::Receiver<SignInEvent>>,
     abort: AbortHandle,
     committed: Arc<AtomicBool>,
@@ -377,6 +411,37 @@ impl SignIn {
     pub fn cancel(&self) {
         self.abort.abort();
     }
+
+    /// Listen again on the same relay with a fresh connection, at once, with
+    /// no backoff to wait out. **Call it when the app comes back to the
+    /// foreground during [`Signet::sign_in_with_signet`]**: the phone may have
+    /// cut the app's network while My Signet was in front, and a connection
+    /// can be dead without the app having been told. The request, its link
+    /// and its filter are the same; the answer is a stored gift wrap, so one
+    /// that arrived meanwhile is sent again. (Without the call the flow still
+    /// redials a relay it knows is down, every
+    /// [`SignetConfig::signin_redial_every`].)
+    ///
+    /// A no-op before [`SignInEvent::AwaitingApproval`], once the answer has
+    /// arrived, and for the other ways to sign in.
+    pub fn reconnect(&self) {
+        self.live.reconnect();
+    }
+
+    /// The relay is being dialled now because [`SignIn::reconnect`] asked:
+    /// asking again would only restart the dial.
+    pub fn connecting(&self) -> bool {
+        self.live
+            .is(|s| matches!(s, crate::relay::SubStatus::Connecting))
+    }
+
+    /// The relay is connected and the subscription is out: an answer will be
+    /// heard. False before a relay has opened and while it is down. (It says
+    /// what the connection last reported, so it can be true for a connection
+    /// the phone has silently cut: see [`SignIn::reconnect`].)
+    pub fn listening(&self) -> bool {
+        self.live.is(|s| matches!(s, crate::relay::SubStatus::Up))
+    }
 }
 
 impl Drop for SignIn {
@@ -408,21 +473,13 @@ pub enum PermissionEvent {
     Failed { reason: String },
 }
 
-/// What a running ask shares with its [`PermissionAsk`]: the relay it
-/// listens on and that subscription's status, both set once it is open.
-#[derive(Default)]
-struct AskLive {
-    relay: OnceLock<std::sync::Weak<dyn Relay>>,
-    status: OnceLock<watch::Receiver<crate::relay::SubStatus>>,
-}
-
 /// One online-play ask. Dropping it stops listening.
 pub struct PermissionAsk {
     /// Set once a relay has confirmed the subscription.
     app_link: Arc<OnceLock<String>>,
     relay_host: Arc<OnceLock<String>>,
     /// The way back to the listening relay (set with the link).
-    live: Arc<AskLive>,
+    live: Arc<Listening>,
     rx: Mutex<mpsc::Receiver<PermissionEvent>>,
     abort: AbortHandle,
 }
@@ -453,27 +510,20 @@ impl PermissionAsk {
     /// phone was cut off is sent again. For when the app comes back from the
     /// background. A no-op until a relay is listening.
     pub fn reconnect(&self) {
-        if let Some(relay) = self.live.relay.get().and_then(std::sync::Weak::upgrade) {
-            relay.reconnect();
-        }
+        self.live.reconnect();
     }
 
     /// The relay is being dialled now (or waits out a backoff before the
     /// next dial): asking it to reconnect would only restart the dial.
     pub fn connecting(&self) -> bool {
         self.live
-            .status
-            .get()
-            .is_some_and(|s| matches!(*s.borrow(), crate::relay::SubStatus::Connecting))
+            .is(|s| matches!(s, crate::relay::SubStatus::Connecting))
     }
 
     /// The relay is connected and the subscription is out: an answer will be
     /// heard. False while reconnecting, or before a relay has opened.
     pub fn listening(&self) -> bool {
-        self.live
-            .status
-            .get()
-            .is_some_and(|s| matches!(*s.borrow(), crate::relay::SubStatus::Up))
+        self.live.is(|s| matches!(s, crate::relay::SubStatus::Up))
     }
 }
 
@@ -990,7 +1040,7 @@ impl Signet {
         };
         let app_link = Arc::new(OnceLock::new());
         let relay_host = Arc::new(OnceLock::new());
-        let live = Arc::new(AskLive::default());
+        let live = Arc::new(Listening::default());
         let refused = |reason: &str, rx| {
             let _ = tx.send(PermissionEvent::Failed {
                 reason: reason.to_string(),
@@ -1103,6 +1153,7 @@ impl Signet {
             SignIn {
                 uri: String::new(),
                 app_link: Arc::new(OnceLock::new()),
+                live: Arc::default(),
                 rx: Mutex::new(rx),
                 abort,
                 committed,
@@ -1128,6 +1179,7 @@ impl Signet {
         SignIn {
             uri,
             app_link: Arc::new(OnceLock::from(app_link)),
+            live: Arc::default(),
             rx: Mutex::new(rx),
             abort: handle.abort_handle(),
             committed,
@@ -1168,6 +1220,7 @@ impl Signet {
             SignIn {
                 uri: String::new(),
                 app_link: Arc::new(OnceLock::new()),
+                live: Arc::default(),
                 rx: Mutex::new(rx),
                 abort,
                 committed,
@@ -1190,6 +1243,7 @@ impl Signet {
         SignIn {
             uri: String::new(),
             app_link: Arc::new(OnceLock::new()),
+            live: Arc::default(),
             rx: Mutex::new(rx),
             abort: handle.abort_handle(),
             committed,
@@ -1218,6 +1272,14 @@ impl Signet {
     ///   [`SignInEvent::NoBunker`]: signed in by name, no attestation.
     /// - Declined in My Signet, a timeout ([`SignetConfig::pairing_timeout`])
     ///   and a relay that closes the request end in `Failed`; nothing is kept then.
+    /// - On one phone the app is in the background while the person approves,
+    ///   and the phone may cut its network then (recent Android does,
+    ///   a few seconds in). The attempt survives that: a relay that is down
+    ///   is dialled again every [`SignetConfig::signin_redial_every`], and
+    ///   the answer, which the relay stores, arrives once it is listening
+    ///   again. Call [`SignIn::reconnect`] when the app returns to the
+    ///   foreground, so the answer does not wait for the next dial, or on a
+    ///   connection that died without a word.
     ///
     /// The same runtime-key rules as [`Signet::sign_in`] apply. The origin comes
     /// from [`SignetConfig::signin_origin`], the name from `app_name`, the relay
@@ -1232,6 +1294,7 @@ impl Signet {
             SignIn {
                 uri: String::new(),
                 app_link: Arc::new(OnceLock::new()),
+                live: Arc::default(),
                 rx: Mutex::new(rx),
                 abort,
                 committed,
@@ -1251,17 +1314,19 @@ impl Signet {
             return refused(reason.into(), rx, committed);
         }
         let app_link = Arc::new(OnceLock::new());
+        let live = Arc::new(Listening::default());
         let inner = self.inner.clone();
         let flag = committed.clone();
-        let link = app_link.clone();
+        let shared = (app_link.clone(), live.clone());
         let handle = runtime().spawn(async move {
             let ev =
-                signet_auth_flow(&inner, origin, candidates, link, generation, &tx, &flag).await;
+                signet_auth_flow(&inner, origin, candidates, shared, generation, &tx, &flag).await;
             let _ = tx.send(ev);
         });
         SignIn {
             uri: String::new(),
             app_link,
+            live,
             rx: Mutex::new(rx),
             abort: handle.abort_handle(),
             committed,
@@ -2159,20 +2224,109 @@ enum Heard<V> {
     Closed,
 }
 
+/// The relay an answer is awaited on, and how its listener is kept alive.
+struct Listener<'a> {
+    relay: &'a dyn Relay,
+    host: &'a str,
+    /// Names the flow in the log.
+    what: &'a str,
+    /// [`SignetConfig::signin_redial_every`].
+    redial_every: Duration,
+}
+
+/// When to dial a relay that is down again, while an answer is awaited on it.
+struct Redial {
+    every: Duration,
+    /// The next dial; set while the relay is down.
+    at: Option<tokio::time::Instant>,
+    /// Since when the relay has been down.
+    since: Option<tokio::time::Instant>,
+    /// Dials asked for in this attempt. Never reset: a relay that keeps
+    /// dropping the connection is not dialled at the fast pace for ever.
+    asked: u32,
+}
+
+impl Redial {
+    fn new(every: Duration) -> Redial {
+        Redial {
+            every,
+            at: None,
+            since: None,
+            asked: 0,
+        }
+    }
+
+    fn next(&self) -> Option<tokio::time::Instant> {
+        let gap = if self.asked < signin::REDIAL_FAST {
+            self.every
+        } else {
+            self.every * signin::REDIAL_SLOW_FACTOR
+        };
+        (!self.every.is_zero()).then(|| tokio::time::Instant::now() + gap)
+    }
+
+    /// The relay says it is down (it says so again after every failed dial).
+    /// True when this is the start of the trouble.
+    fn down(&mut self) -> bool {
+        let first = self.since.is_none();
+        self.since.get_or_insert_with(tokio::time::Instant::now);
+        if self.at.is_none() {
+            self.at = self.next();
+        }
+        first
+    }
+
+    /// A dial was asked for.
+    fn dialled(&mut self) {
+        self.asked = self.asked.saturating_add(1);
+        self.at = self.next();
+    }
+
+    /// The relay is up: how long it was down, if it was.
+    fn up(&mut self) -> Option<Duration> {
+        self.at = None;
+        self.since.take().map(|t| t.elapsed())
+    }
+}
+
 /// Listen on `sub` until `judge` accepts an event (`Err` is the log reason a
 /// wrap was dropped; listening goes on) or the relay closes the
 /// subscription. `down` keeps the relay's connection trouble since the link
 /// went out, if it has not recovered.
+///
+/// While the relay is down it is dialled again every `redial_every`, without
+/// waiting out the backoff its failures have earned: the usual cause is a
+/// phone that cut this app's network while My Signet was in front, and the
+/// answer (a stored gift wrap) is sent again once the listener is back.
 async fn listen_for<V: std::fmt::Debug>(
     sub: &mut Subscription,
-    host: &str,
-    what: &str,
+    on: Listener<'_>,
     down: &mut Option<signin::RelayFailure>,
     mut judge: impl FnMut(&Event) -> Result<V, &'static str>,
 ) -> Heard<V> {
     use crate::relay::SubStatus;
+    let Listener {
+        relay,
+        host,
+        what,
+        redial_every,
+    } = on;
     let mut status = sub.status_watch();
     let mut watching = true;
+    let mut redial = Redial::new(redial_every);
+    let went_down = |raw: &str, redial: &mut Redial| {
+        if redial.down() {
+            log::info!("[signet] {what}: {host} connection lost: {raw}");
+        }
+        Some(match signin::RelayFailure::from_down(raw) {
+            signin::RelayFailure::Connect => signin::RelayFailure::Dropped,
+            other => other,
+        })
+    };
+    // It may have dropped between the relay's confirmation and here.
+    if let SubStatus::Down(raw) = sub.status() {
+        *down = went_down(&raw, &mut redial);
+    }
     loop {
         tokio::select! {
             changed = status.changed(), if watching => {
@@ -2182,16 +2336,24 @@ async fn listen_for<V: std::fmt::Debug>(
                         log::info!("[signet] {what}: {host} CLOSED the subscription: {text}");
                         return Heard::Closed;
                     }
-                    SubStatus::Down(raw) => {
-                        log::info!("[signet] {what}: {host} connection lost: {raw}");
-                        *down = Some(match signin::RelayFailure::from_down(&raw) {
-                            signin::RelayFailure::Connect => signin::RelayFailure::Dropped,
-                            other => other,
-                        });
+                    SubStatus::Down(raw) => *down = went_down(&raw, &mut redial),
+                    SubStatus::Up => {
+                        if let Some(was_down) = redial.up() {
+                            log::info!(
+                                "[signet] {what}: {host} is listening again after {} s",
+                                was_down.as_secs()
+                            );
+                        }
+                        *down = None;
                     }
-                    SubStatus::Up => *down = None,
-                    SubStatus::Connecting => {}
+                    // A dial asked for from outside is under way. If it fails,
+                    // the relay says it is down again.
+                    SubStatus::Connecting => redial.at = None,
                 }
+            }
+            _ = tokio::time::sleep_until(redial.at.unwrap_or_else(tokio::time::Instant::now)), if redial.at.is_some() => {
+                relay.reconnect();
+                redial.dialled();
             }
             msg = sub.recv() => match msg {
                 Some(RelayMsg::Event(ev)) => match judge(&ev) {
@@ -2266,7 +2428,7 @@ async fn signet_auth_flow(
     inner: &Arc<Inner>,
     origin: String,
     candidates: Vec<String>,
-    link: Arc<OnceLock<String>>,
+    (link, live): (Arc<OnceLock<String>>, Arc<Listening>),
     generation: u64,
     tx: &mpsc::Sender<SignInEvent>,
     committed: &AtomicBool,
@@ -2292,6 +2454,8 @@ async fn signet_auth_flow(
     let host = signin::relay_host(&relay);
     // Listening, so the link may go out. From here this relay is fixed: the
     // link names it, and My Signet answers there.
+    let _ = live.relay.set(Arc::downgrade(&listen));
+    let _ = live.status.set(sub.status_watch());
     let _ = link.set(req.url());
     let _ = tx.send(SignInEvent::AwaitingApproval);
     let mut down: Option<signin::RelayFailure> = None;
@@ -2299,7 +2463,13 @@ async fn signet_auth_flow(
         Verdict::Dropped(why) => Err(why),
         verdict => Ok(verdict),
     };
-    let wait = listen_for(&mut sub, &host, "sign-in", &mut down, judge);
+    let on = Listener {
+        relay: &*listen,
+        host: &host,
+        what: "sign-in",
+        redial_every: inner.cfg.signin_redial_every,
+    };
+    let wait = listen_for(&mut sub, on, &mut down, judge);
     let outcome = tokio::time::timeout(inner.cfg.pairing_timeout, wait).await;
     let verdict = match outcome {
         Err(_) => {
@@ -2339,6 +2509,11 @@ async fn signet_auth_flow(
         }
         Some(Ok(b)) => {
             let relay = inner.connector.connect(&b.relays);
+            // The answer has just arrived, so the network is there now. A
+            // backoff these relays earned while the phone had this app cut
+            // off would hold the connect back past the secret's life: dial
+            // at once.
+            relay.reconnect();
             let remote = RemoteSigner::from_bunker(&b, relay, inner.cfg.request_timeout);
             if let Err(e) = remote.connect_with_secret(b.secret.as_deref()).await {
                 return failed(friendly(e));
@@ -2427,7 +2602,7 @@ async fn permission_flow(
     inner: &Arc<Inner>,
     ask: AskSpec,
     candidates: Vec<String>,
-    (link, relay_host, live): (Arc<OnceLock<String>>, Arc<OnceLock<String>>, Arc<AskLive>),
+    (link, relay_host, live): (Arc<OnceLock<String>>, Arc<OnceLock<String>>, Arc<Listening>),
     tx: &mpsc::Sender<PermissionEvent>,
 ) -> PermissionEvent {
     use permission::PermissionVerdict as V;
@@ -2468,7 +2643,13 @@ async fn permission_flow(
         V::Dropped(why) => Err(why),
         verdict => Ok(verdict),
     };
-    let wait = listen_for(&mut sub, &host, "online permission", &mut down, judge);
+    let on = Listener {
+        relay: &*listen,
+        host: &host,
+        what: "online permission",
+        redial_every: inner.cfg.signin_redial_every,
+    };
+    let wait = listen_for(&mut sub, on, &mut down, judge);
     let verdict = match tokio::time::timeout(ask.wait, wait).await {
         Err(_) => {
             log::info!(
