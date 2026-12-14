@@ -45,6 +45,9 @@ pub const DECLINED: &str = "You declined in My Signet. Try again when you're rea
 pub const WRONG_PROFILE: &str =
     "My Signet's signer answered as a different persona, so nobody was signed in.";
 /// My Signet sent a signer link (`bunkerUri`) that this app cannot use.
+/// A pasted `bunker://` link that does not parse.
+pub const BAD_BUNKER_PASTE: &str =
+    "That isn't a whole bunker:// link. Copy it again from your signer.";
 pub const BAD_BUNKER: &str = "My Signet's signer link couldn't be used, so nobody was signed in. Try signing in another way.";
 /// The relay closed the subscription: no answer can ever reach this attempt.
 pub const RELAY_REFUSED: &str =
@@ -446,6 +449,20 @@ pub fn judge(req: &Request, wrap: &Event, now: u64) -> Verdict {
 /// (EOSE, or at least connected with no CLOSED and no error) before the link
 /// goes out on it, or the next candidate is tried.
 pub const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// How often a relay that went down after the link went out is dialled again
+/// while the answer is awaited ([`crate::SignetConfig::signin_redial_every`]).
+/// A phone cuts a game's network a few seconds after My Signet comes to the
+/// front, and the game is back in front only when the person returns: this
+/// is how long they then wait for the listener.
+pub const REDIAL_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// After this many such dials in one attempt (a minute of trouble, at
+/// [`REDIAL_EVERY`]) the gap grows by [`REDIAL_SLOW_FACTOR`]: a relay that is
+/// really gone, or that keeps dropping the connection, is not dialled every
+/// two seconds for the whole wait.
+pub const REDIAL_FAST: u32 = 30;
+/// See [`REDIAL_FAST`].
+pub const REDIAL_SLOW_FACTOR: u32 = 5;
 
 /// The relays a sign-in tries, in order: `defaults` first, in their own order,
 /// then any other relay of the player's, in their order. Compared (and

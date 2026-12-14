@@ -325,3 +325,71 @@ fn nothing_naming_the_game_or_the_persona_is_ever_published() {
     assert_eq!(signer.stats().signed_kinds, vec![30420, 30420]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_pasted_bunker_link_signs_in_and_attests() {
+    let net = FakeNetwork::new();
+    let persona = Keys::generate();
+    let transport = Keys::generate();
+    let signer = FakeMySignet::bunker(&net, persona.clone(), transport, Some("0123456789abcdef"));
+    let dir = temp_dir("bunker-paste");
+    let runtime = Keys::generate();
+    let s = open(&net, &dir, &runtime);
+
+    let si = s.sign_in_with_bunker(&format!("  {}  ", signer.bunker_uri("0123456789abcdef")));
+    assert!(!si.has_qr() && si.nostrconnect_uri().is_empty() && si.app_link().is_empty());
+    let events = drain_sign_in(&si, T);
+    assert_eq!(events[0], SignInEvent::AwaitingApproval, "{events:?}");
+    assert_eq!(
+        events[1],
+        SignInEvent::Connected {
+            persona: persona.public_key()
+        }
+    );
+    let SignInEvent::Attested { info } = events.last().unwrap() else {
+        panic!("{events:?}")
+    };
+    assert_eq!(info.persona, persona.public_key());
+    assert_eq!(info.runtime, runtime.public_key());
+    assert!(s.is_signed_in() && s.has_signer());
+    assert!(signer.stats().connects >= 1);
+    // The secret is never kept: the session file holds no trace of it.
+    let session = std::fs::read_dir(signet_dir(&dir))
+        .unwrap()
+        .flatten()
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect::<String>();
+    assert!(!session.contains("0123456789abcdef"));
+}
+
+#[test]
+fn a_bad_or_refused_bunker_link_keeps_nothing() {
+    let net = FakeNetwork::new();
+    let persona = Keys::generate();
+    let signer = FakeMySignet::bunker(
+        &net,
+        persona.clone(),
+        Keys::generate(),
+        Some("0123456789abcdef"),
+    );
+    let dir = temp_dir("bunker-bad");
+    let s = open(&net, &dir, &Keys::generate());
+
+    // Not a bunker link at all: refused at once.
+    let si = s.sign_in_with_bunker("nostrconnect://nope");
+    let events = drain_sign_in(&si, T);
+    assert!(
+        matches!(&events[..], [SignInEvent::Failed { reason }] if reason.contains("bunker://")),
+        "{events:?}"
+    );
+    assert!(!s.is_signed_in());
+
+    // The wrong secret: the signer refuses the connect.
+    let si = s.sign_in_with_bunker(&signer.bunker_uri("ffffffffffffffff"));
+    let events = drain_sign_in(&si, Duration::from_secs(40));
+    assert!(
+        matches!(events.last(), Some(SignInEvent::Failed { .. })),
+        "{events:?}"
+    );
+    assert!(!s.is_signed_in() && !s.has_signer());
+}
