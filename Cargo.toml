@@ -30,4 +30,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 tokio = { version = "1", features = ["net"] }
 # The loopback websocket relay in tests/ws.rs.
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-tokio-tungstenite = { version = "0.26.2", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
