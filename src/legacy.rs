@@ -32,7 +32,7 @@
 
 use std::collections::BTreeMap;
 
-use nostr::{Event, Kind, PublicKey};
+use nostr::prelude::{Event, Kind, PublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -225,9 +225,9 @@ fn remove_old(store: &Store) {
 
 /// An attestation or tombstone event of this game, from `bytes`.
 fn game_note(bytes: &[u8], app_id: &str) -> Option<Event> {
-    let ev: Event = serde_json::from_slice(bytes).ok()?;
+    let ev = crate::strict_hex::event_bytes(bytes)?;
     (ev.kind == Kind::Custom(ATTESTATION_KIND)
-        && ev.tags.identifier() == Some(app_id)
+        && ev.tags.identifier().as_deref() == Some(app_id)
         && ev.verify().is_ok())
     .then_some(ev)
 }
@@ -291,7 +291,7 @@ fn collect(store: &Store, app_id: &str, session_persona: Option<&PublicKey>) -> 
         let persona = v
             .get("persona")
             .and_then(|x| x.as_str())
-            .and_then(|h| PublicKey::from_hex(h).ok());
+            .and_then(crate::strict_hex::public_key);
         let id = v
             .get("event_id")
             .and_then(|x| x.as_str())
@@ -315,11 +315,9 @@ fn collect(store: &Store, app_id: &str, session_persona: Option<&PublicKey>) -> 
         let Some(v) = read_json(store, &file) else {
             continue;
         };
-        if let Some(ev) = v
-            .get("tombstone")
-            .and_then(|t| serde_json::from_value::<Event>(t.clone()).ok())
+        if let Some(ev) = v.get("tombstone").and_then(crate::strict_hex::event)
             && ev.kind == Kind::Custom(ATTESTATION_KIND)
-            && ev.tags.identifier() == Some(app_id)
+            && ev.tags.identifier().as_deref() == Some(app_id)
         {
             notes.add(&ev.pubkey, ev.id.to_hex());
             notes.mark(&ev.pubkey);
@@ -412,7 +410,7 @@ pub(crate) fn migrate(store: &Store, app_id: &str, me: &PublicKey) -> usize {
         Loaded::Ok(v) => v
             .get("persona")
             .and_then(|p| p.as_str())
-            .and_then(|h| PublicKey::from_hex(h).ok()),
+            .and_then(crate::strict_hex::public_key),
         _ => None,
     };
     let (notes, anonymous) = collect(store, app_id, session_persona.as_ref());
@@ -453,7 +451,8 @@ pub(crate) fn migrate(store: &Store, app_id: &str, me: &PublicKey) -> usize {
 mod tests {
     use super::*;
     use crate::attestation::unsigned_attestation;
-    use nostr::Keys;
+    use nostr::prelude::FinalizeEvent;
+    use nostr::prelude::Keys;
 
     const APP: &str = "testgame";
 
@@ -465,15 +464,15 @@ mod tests {
 
     fn att(persona: &Keys, rt: &Keys, at: u64) -> Event {
         unsigned_attestation(APP, &persona.public_key(), &rt.public_key(), at)
-            .sign_with_keys(persona)
+            .finalize(persona)
             .unwrap()
     }
 
     fn tombstone(persona: &Keys, at: u64) -> Event {
-        nostr::EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
-            .tag(nostr::Tag::parse(["d", APP]).unwrap())
-            .custom_created_at(nostr::Timestamp::from(at))
-            .sign_with_keys(persona)
+        nostr::prelude::EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
+            .tag(nostr::prelude::Tag::parse(["d", APP]).unwrap())
+            .custom_created_at(nostr::prelude::Timestamp::from(at))
+            .finalize(persona)
             .unwrap()
     }
 
@@ -491,7 +490,7 @@ mod tests {
         let journal_att = att(&p, &rt, 900);
         let tomb = tombstone(&q, 2_000);
         let other_game = unsigned_attestation("othergame", &q.public_key(), &rt.public_key(), 1)
-            .sign_with_keys(&q)
+            .finalize(&q)
             .unwrap();
         s.save(store::ATTESTATION, &a).unwrap();
         // A second copy kept aside from a damaged read.

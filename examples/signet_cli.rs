@@ -12,7 +12,7 @@ use std::time::Duration;
 use decented_signet::{
     InvitePayload, PairingEvent, RetractEvent, SignInEvent, Signet, SignetConfig,
 };
-use nostr::{FromBech32, Keys, PublicKey, SecretKey, ToBech32};
+use nostr::prelude::{FromBech32, Keys, PublicKey, SecretKey, ToBech32};
 
 const LONG: Duration = Duration::from_secs(300);
 
@@ -192,7 +192,12 @@ fn main() {
         Some(cmd @ ("befriend" | "unfriend")) => {
             let who = rest.get(1).unwrap_or_else(|| usage());
             let pk = PublicKey::from_bech32(who)
-                .or_else(|_| PublicKey::from_hex(who))
+                .ok()
+                .or_else(|| {
+                    (who.len() == 64)
+                        .then(|| PublicKey::from_hex(who).ok())
+                        .flatten()
+                })
                 .expect("npub or hex");
             let Some(book) = s.played_with() else {
                 return println!("sign in first");
@@ -245,7 +250,12 @@ fn main() {
         Some("invite") => {
             let who = rest.get(1).unwrap_or_else(|| usage());
             let pk = PublicKey::from_bech32(who)
-                .or_else(|_| PublicKey::from_hex(who))
+                .ok()
+                .or_else(|| {
+                    (who.len() == 64)
+                        .then(|| PublicKey::from_hex(who).ok())
+                        .flatten()
+                })
                 .expect("npub or hex");
             let Some(entry) = s.played_with().and_then(|b| b.by_persona(&pk)) else {
                 println!(

@@ -17,8 +17,9 @@
 //! persona in the book; and the persona is not a blocked contact. Everything
 //! else is dropped silently. A field in the payload can never name the sender.
 
-use nostr::nips::nip59::UnwrappedGift;
-use nostr::{Event, EventBuilder, Filter, Keys, Kind, PublicKey, Tag, Timestamp};
+use nostr::nips::nip59::{GiftWrapBuilder, UnwrappedGift};
+use nostr::prelude::{Event, EventBuilder, Filter, Keys, Kind, PublicKey, Tag, Timestamp};
+use nostr::prelude::{FinalizeEvent, FinalizeUnsignedEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::{AttestationError, verify_attestation};
@@ -201,9 +202,10 @@ pub async fn wrap_invite(
     let content = serde_json::to_string(&body).map_err(|_| InviteError::Malformed("encode"))?;
     let rumor = EventBuilder::new(Kind::Custom(INVITE_RUMOR_KIND), content)
         .tag(expiration_tag(payload.expires_at))
-        .build(sender.public_key());
-    EventBuilder::gift_wrap(sender, to, rumor, [expiration_tag(payload.expires_at)])
-        .await
+        .finalize_unsigned(sender.public_key());
+    GiftWrapBuilder::new(*to, rumor)
+        .extra_tags([expiration_tag(payload.expires_at)])
+        .finalize(sender)
         .map_err(|_| InviteError::Malformed("wrap"))
 }
 
@@ -245,9 +247,7 @@ pub(crate) async fn unwrap_for_us(
     if wrap.verify().is_err() {
         return Err(InviteError::NotAWrap);
     }
-    UnwrappedGift::from_gift_wrap(me, wrap)
-        .await
-        .map_err(|_| InviteError::Undecryptable)
+    UnwrappedGift::from_gift_wrap(me, wrap).map_err(|_| InviteError::Undecryptable)
 }
 
 /// Read a game invite out of an unwrapped gift. Any other rumor kind (a
@@ -367,7 +367,7 @@ mod tests {
 
     fn attested(persona: &Keys, runtime: &Keys, now: u64) -> String {
         let ev = unsigned_attestation(APP, &persona.public_key(), &runtime.public_key(), now)
-            .sign_with_keys(persona)
+            .finalize(persona)
             .unwrap();
         serde_json::to_string(&ev).unwrap()
     }

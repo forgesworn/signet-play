@@ -20,8 +20,7 @@
 //! all come from [`crate::SignetConfig`] and the template.
 
 use base64::Engine;
-use nostr::util::JsonUtil;
-use nostr::{Event, Keys, Kind, PublicKey, Timestamp, UnsignedEvent, Url};
+use nostr::prelude::{Event, Keys, Kind, PublicKey, Timestamp, UnsignedEvent, Url};
 use serde_json::{Value, json};
 
 use super::signin::{
@@ -224,7 +223,7 @@ fn check_template(t: &UnsignedEvent, now: u64) -> Option<TemplateDetails> {
     }
     Some(TemplateDetails {
         app_id: d.to_string(),
-        runtime: PublicKey::from_hex(v("p")).ok()?,
+        runtime: crate::strict_hex::public_key(v("p"))?,
     })
 }
 
@@ -334,8 +333,8 @@ impl PermissionRequest {
     }
 
     /// Stored gift wraps to the session key, from a minute before the request.
-    pub fn filter(&self) -> nostr::Filter {
-        nostr::Filter::new()
+    pub fn filter(&self) -> nostr::prelude::Filter {
+        nostr::prelude::Filter::new()
             .kind(Kind::GiftWrap)
             .pubkey(self.session.public_key())
             .since(Timestamp::from(
@@ -452,7 +451,7 @@ pub fn judge(req: &PermissionRequest, wrap: &Event, now: u64) -> PermissionVerdi
     if event_json.to_string().len() > MAX_ATTESTATION_LEN {
         return Dropped("event too large");
     }
-    let Ok(event) = serde_json::from_value::<Event>(event_json.clone()) else {
+    let Some(event) = crate::strict_hex::event(event_json) else {
         return Dropped("malformed event");
     };
     if event.as_json().len() > MAX_ATTESTATION_LEN {
@@ -483,7 +482,10 @@ pub fn judge(req: &PermissionRequest, wrap: &Event, now: u64) -> PermissionVerdi
 mod tests {
     use super::*;
     use crate::attestation::unsigned_attestation;
-    use nostr::{EventBuilder, Tag};
+    use nostr::nips::nip59::GiftWrapBuilder;
+    use nostr::prelude::FinalizeEvent;
+    use nostr::prelude::FinalizeUnsignedEvent;
+    use nostr::prelude::{EventBuilder, Tag};
 
     const ORIGIN: &str = "https://example.org";
     const APP: &str = "example-app";
@@ -665,14 +667,12 @@ mod tests {
     fn rumor(author: &PublicKey, tags: Vec<[String; 2]>, content: String) -> UnsignedEvent {
         EventBuilder::new(Kind::Custom(RESPONSE_KIND), content)
             .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
-            .build(*author)
+            .finalize_unsigned(*author)
     }
 
     /// Seal by `seal_key` (whose key the rumor must name), wrap by an ephemeral key.
     fn wrap(seal_key: &Keys, to: &PublicKey, r: UnsignedEvent) -> Event {
-        crate::runtime()
-            .block_on(EventBuilder::gift_wrap(seal_key, to, r, []))
-            .unwrap()
+        GiftWrapBuilder::new(*to, r).finalize(seal_key).unwrap()
     }
 
     fn signed_template(
@@ -685,7 +685,7 @@ mod tests {
         edit(&mut tags);
         EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
             .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
-            .sign_with_keys(by)
+            .finalize(by)
             .unwrap()
     }
 
@@ -803,7 +803,7 @@ mod tests {
                     .into_iter()
                     .map(|t| Tag::parse(t).unwrap()),
             )
-            .build(f.persona.public_key());
+            .finalize_unsigned(f.persona.public_key());
         assert_eq!(
             judge(&f.req, &wrap(&f.persona, &f.req.session_pubkey(), r), now()),
             PermissionVerdict::Dropped("wrong rumor kind")
@@ -835,17 +835,11 @@ mod tests {
             st(&f.req.challenge, "approved"),
             approved_content(&f.req, &ev).to_string(),
         );
+        // Sealed by a key the rumor does not name, then wrapped as usual.
         let sealer = Keys::generate();
-        let seal = crate::runtime()
-            .block_on(nostr::nips::nip59::make_seal(
-                &sealer,
-                &f.req.session_pubkey(),
-                r,
-            ))
-            .unwrap()
-            .sign_with_keys(&sealer)
+        let w = GiftWrapBuilder::new(f.req.session_pubkey(), r)
+            .finalize(&sealer)
             .unwrap();
-        let w = EventBuilder::gift_wrap_from_seal(&f.req.session_pubkey(), &seal, []).unwrap();
         assert_eq!(
             judge(&f.req, &w, now()),
             PermissionVerdict::Dropped("gift wrap did not open")
@@ -1042,7 +1036,7 @@ mod tests {
             EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
                 .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
                 .custom_created_at(Timestamp::from(n))
-                .build(persona)
+                .finalize_unsigned(persona)
         };
         assert!(
             base64::engine::general_purpose::URL_SAFE_NO_PAD

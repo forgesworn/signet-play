@@ -11,7 +11,10 @@ use decented_signet::attestation::unsigned_attestation;
 use decented_signet::invite::{INVITE_RUMOR_KIND, InviteBody, wrap_invite};
 use decented_signet::relay::{Connector, FakeNetwork};
 use decented_signet::{DEFAULT_RELAYS, Invite, InvitePayload, SignInEvent};
-use nostr::{EventBuilder, Keys, Kind, PublicKey};
+use nostr::nips::nip59::GiftWrapBuilder;
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{EventBuilder, Keys, Kind, PublicKey};
 use serde_json::{Value, json};
 use support::*;
 
@@ -66,7 +69,7 @@ fn invite_round_trip_between_people_who_have_played() {
     // What went out: one kind 1059 to Bea's runtime key from a one-time key.
     let wraps = net
         .hub(RELAY)
-        .query(&[nostr::Filter::new().kind(Kind::GiftWrap)]);
+        .query(&[nostr::prelude::Filter::new().kind(Kind::GiftWrap)]);
     assert_eq!(wraps.len(), 1);
     let w = &wraps[0];
     assert_ne!(w.pubkey, alex.runtime.public_key());
@@ -241,7 +244,7 @@ fn a_new_runtime_key_is_admitted_through_its_attestation_and_reported() {
         &old_rt.public_key(),
         now() - 3_600,
     )
-    .sign_with_keys(&alex.persona)
+    .finalize(&alex.persona)
     .unwrap();
     let book = bea.s.played_with().unwrap();
     book.record(
@@ -278,7 +281,7 @@ fn raw_wrap(
     to: &PublicKey,
     expires_at: u64,
     with_tags: bool,
-) -> nostr::Event {
+) -> nostr::prelude::Event {
     let rt = tokio::runtime::Runtime::new().unwrap();
     if with_tags {
         let p = InvitePayload {
@@ -300,9 +303,8 @@ fn raw_wrap(
             Kind::Custom(INVITE_RUMOR_KIND),
             serde_json::to_string(&body).unwrap(),
         )
-        .build(sender.public_key());
-        rt.block_on(EventBuilder::gift_wrap(sender, to, rumor, []))
-            .unwrap()
+        .finalize_unsigned(sender.public_key());
+        GiftWrapBuilder::new(*to, rumor).finalize(sender).unwrap()
     }
 }
 
@@ -361,7 +363,7 @@ fn forged_senders_are_dropped() {
         &attacker.public_key(),
         now(),
     )
-    .sign_with_keys(&fake_persona)
+    .finalize(&fake_persona)
     .unwrap();
     let mut v: Value = serde_json::to_value(&made_up).unwrap();
     v["pubkey"] = json!(alex.persona.public_key().to_hex());
@@ -377,7 +379,7 @@ fn forged_senders_are_dropped() {
     let nobody = Keys::generate();
     let stranger_att =
         unsigned_attestation(APP_ID, &nobody.public_key(), &attacker.public_key(), now())
-            .sign_with_keys(&nobody)
+            .finalize(&nobody)
             .unwrap();
     let forged3 = raw_wrap(
         &attacker,
@@ -411,7 +413,7 @@ fn a_stale_attestation_from_an_old_install_cannot_rekey_an_entry() {
                 &runtime.public_key(),
                 at,
             )
-            .sign_with_keys(&alex.persona)
+            .finalize(&alex.persona)
             .unwrap(),
         )
         .unwrap()
@@ -488,7 +490,7 @@ fn sending_needs_an_attestation_and_a_valid_entry() {
     );
     assert!(
         net.hub(RELAY)
-            .query(&[nostr::Filter::new().kind(Kind::GiftWrap)])
+            .query(&[nostr::prelude::Filter::new().kind(Kind::GiftWrap)])
             .is_empty()
     );
 }
@@ -510,7 +512,7 @@ fn invites_go_to_the_entrys_inbox_relays_and_nowhere_else() {
             now(),
         )
         .unwrap();
-    let gift = nostr::Filter::new().kind(Kind::GiftWrap);
+    let gift = nostr::prelude::Filter::new().kind(Kind::GiftWrap);
     let count = |url: &str| net.hub(url).query(std::slice::from_ref(&gift)).len();
     let everywhere = || {
         [their_inbox, RELAY]
@@ -567,7 +569,7 @@ fn invites_go_to_the_entrys_inbox_relays_and_nowhere_else() {
 // ─── One connection per purpose, and no discovery (kit rules 5 and 7) ──
 
 /// The REQs a relay was asked, as (connection, filter) pairs.
-fn asked(net: &FakeNetwork, url: &str) -> Vec<(u64, nostr::Filter)> {
+fn asked(net: &FakeNetwork, url: &str) -> Vec<(u64, nostr::prelude::Filter)> {
     net.hub(url)
         .reqs()
         .into_iter()
@@ -575,12 +577,12 @@ fn asked(net: &FakeNetwork, url: &str) -> Vec<(u64, nostr::Filter)> {
         .collect()
 }
 
-fn is_inbox_filter(f: &nostr::Filter, runtime: &PublicKey) -> bool {
+fn is_inbox_filter(f: &nostr::prelude::Filter, runtime: &PublicKey) -> bool {
     let v = serde_json::to_value(f).unwrap();
     v["kinds"] == json!([1059]) && v["#p"] == json!([runtime.to_hex()])
 }
 
-fn is_kind0(f: &nostr::Filter) -> bool {
+fn is_kind0(f: &nostr::prelude::Filter) -> bool {
     serde_json::to_value(f).unwrap()["kinds"] == json!([0])
 }
 
@@ -665,7 +667,7 @@ fn the_inbox_and_persona_lookups_use_different_connections() {
 }
 
 /// The single author of a kind 0 REQ, hex.
-fn kind0_author(f: &nostr::Filter) -> Option<String> {
+fn kind0_author(f: &nostr::prelude::Filter) -> Option<String> {
     let v = serde_json::to_value(f).ok()?;
     if v["kinds"] != json!([0]) {
         return None;

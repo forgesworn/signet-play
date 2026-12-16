@@ -13,7 +13,10 @@ use decented_signet::{
     FRIEND_REPLY_RUMOR_KIND, FriendEvent, MAX_HELLOS_PER_LINK, MAX_HELLOS_PER_SENDER,
     MAX_LIVE_LINKS,
 };
-use nostr::{EventBuilder, Filter, Keys, Kind, Tag};
+use nostr::nips::nip59::GiftWrapBuilder;
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{EventBuilder, Filter, Keys, Kind, Tag};
 use support::*;
 
 const T: Duration = Duration::from_secs(10);
@@ -49,7 +52,7 @@ struct Ghost {
 fn ghost() -> Ghost {
     let (persona, runtime) = (Keys::generate(), Keys::generate());
     let ev = unsigned_attestation(APP_ID, &persona.public_key(), &runtime.public_key(), now())
-        .sign_with_keys(&persona)
+        .finalize(&persona)
         .unwrap();
     Ghost {
         persona,
@@ -58,12 +61,12 @@ fn ghost() -> Ghost {
     }
 }
 
-fn hello_from(g: &Ghost, link: &FriendLink, name: &str) -> nostr::Event {
+fn hello_from(g: &Ghost, link: &FriendLink, name: &str) -> nostr::prelude::Event {
     let h = Hello::new(link.hash(), name, vec![RELAY.to_string()], g.att.clone()).unwrap();
     seal_hello(&g.runtime, link, &h, APP_ID, now()).unwrap()
 }
 
-fn publish(net: &FakeNetwork, ev: &nostr::Event) {
+fn publish(net: &FakeNetwork, ev: &nostr::prelude::Event) {
     assert!(net.hub(RELAY).publish(ev));
 }
 
@@ -218,7 +221,7 @@ fn a_hello_whose_attestation_binds_another_key_is_rejected() {
     let other = {
         let (p, r) = (Keys::generate(), Keys::generate());
         let att = unsigned_attestation("othergame", &p.public_key(), &r.public_key(), now())
-            .sign_with_keys(&p)
+            .finalize(&p)
             .unwrap();
         Ghost {
             persona: p,
@@ -231,7 +234,7 @@ fn a_hello_whose_attestation_binds_another_key_is_rejected() {
     let forged = {
         let (p, r) = (Keys::generate(), Keys::generate());
         let mut ev = unsigned_attestation(APP_ID, &p.public_key(), &r.public_key(), now())
-            .sign_with_keys(&p)
+            .finalize(&p)
             .unwrap();
         ev.pubkey = Keys::generate().public_key();
         Ghost {
@@ -264,15 +267,12 @@ fn a_reply_that_matches_no_pending_link_is_ignored_and_not_an_invite() {
     let reply_wrap = |signer: &Keys, link_hash: [u8; 32], att: String| {
         let r = Reply::new(link_hash, "Eve", vec![RELAY.to_string()], att).unwrap();
         let rumor = EventBuilder::new(Kind::Custom(FRIEND_REPLY_RUMOR_KIND), r.to_json().unwrap())
-            .build(signer.public_key());
+            .finalize_unsigned(signer.public_key());
         let exp = Tag::parse(["expiration", &(now() + 3600).to_string()]).unwrap();
-        futures_block(EventBuilder::gift_wrap(
-            signer,
-            &b.runtime.public_key(),
-            rumor,
-            [exp],
-        ))
-        .unwrap()
+        GiftWrapBuilder::new(b.runtime.public_key(), rumor)
+            .extra_tags([exp])
+            .finalize(signer)
+            .unwrap()
     };
     let a_att = a.s.attestation_json().unwrap();
     // 1. Sealed by another key, carrying A's genuine attestation (it binds A's key, not the signer).
@@ -302,16 +302,14 @@ fn a_reply_that_matches_no_pending_link_is_ignored_and_not_an_invite() {
 }
 
 /// A gift wrap from `from`'s runtime key to `to`'s, with a rumor of `kind` and `content`.
-fn wrap_to(from: &Player, to: &Player, kind: u16, content: String) -> nostr::Event {
-    let rumor = EventBuilder::new(Kind::Custom(kind), content).build(from.runtime.public_key());
+fn wrap_to(from: &Player, to: &Player, kind: u16, content: String) -> nostr::prelude::Event {
+    let rumor =
+        EventBuilder::new(Kind::Custom(kind), content).finalize_unsigned(from.runtime.public_key());
     let exp = Tag::parse(["expiration", &(now() + 3600).to_string()]).unwrap();
-    futures_block(EventBuilder::gift_wrap(
-        &from.runtime,
-        &to.runtime.public_key(),
-        rumor,
-        [exp],
-    ))
-    .unwrap()
+    GiftWrapBuilder::new(to.runtime.public_key(), rumor)
+        .extra_tags([exp])
+        .finalize(&from.runtime)
+        .unwrap()
 }
 
 #[test]
@@ -435,7 +433,7 @@ fn a_decline_sticks_to_the_signer_and_the_persona_across_a_reopen() {
         &other_runtime.public_key(),
         now(),
     )
-    .sign_with_keys(&sam.persona)
+    .finalize(&sam.persona)
     .unwrap();
     let sam2 = Ghost {
         persona: sam.persona.clone(),
@@ -764,14 +762,6 @@ fn your_own_link_is_refused_and_a_pending_link_is_kept_across_a_reopen() {
     a.s.accept_hello(&hello.id).wait(T).unwrap().unwrap();
     assert!(matches!(added(&b), FriendEvent::Added { .. }));
     assert!(inbox.poll().is_none());
-}
-
-/// `EventBuilder::gift_wrap` is async; the tests are not.
-fn futures_block<T>(f: impl std::future::Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(f)
 }
 
 /// A link names its relays, and anyone can make one. Using it never dials a

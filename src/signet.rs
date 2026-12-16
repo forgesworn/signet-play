@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-use nostr::{Event, EventId, Filter, Keys, Kind, PublicKey};
+use nostr::prelude::{Event, EventId, Filter, Keys, Kind, PublicKey};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
@@ -732,7 +732,7 @@ impl Signet {
         }
         let session = store
             .load::<PersistedSession>(store::SESSION)
-            .and_then(|s| PublicKey::from_hex(&s.persona).ok().map(|p| (s, p)));
+            .and_then(|s| crate::strict_hex::public_key(&s.persona).map(|p| (s, p)));
         // A used-keys store that is unreadable cannot say which keys were
         // used. Not knowing is treated as "used": a key is only ever too
         // cautious. The store is rewritten at once with the current key in it.
@@ -781,7 +781,7 @@ impl Signet {
             }
         } else if let Some((r, p)) = record
             .filter(|r| !r.signer)
-            .and_then(|r| PublicKey::from_hex(&r.persona).ok().map(|p| (r, p)))
+            .and_then(|r| crate::strict_hex::public_key(&r.persona).map(|p| (r, p)))
         {
             // Signed in by Sign in with Signet, with no bunker: no session, no attestation.
             st.persona = Some(p);
@@ -834,7 +834,7 @@ impl Signet {
                 st.kept_blocks = k
                     .blocked
                     .iter()
-                    .filter_map(|h| PublicKey::from_hex(h).ok())
+                    .filter_map(|h| crate::strict_hex::public_key(h))
                     .collect();
             }
             Loaded::Ok(_) => store.remove(store::KEPT_BLOCKS),
@@ -1719,7 +1719,7 @@ impl Signet {
             .old_notes
             .ids(persona)
             .iter()
-            .filter_map(|h| EventId::from_hex(h).ok())
+            .filter_map(|h| crate::strict_hex::event_id(h))
             .collect()
     }
 
@@ -1733,7 +1733,7 @@ impl Signet {
             .old_notes
             .personas()
             .iter()
-            .filter_map(|h| PublicKey::from_hex(h).ok())
+            .filter_map(|h| crate::strict_hex::public_key(h))
             .collect()
     }
 
@@ -1912,7 +1912,7 @@ async fn scan_for_old_notes(
         for ev in report.events {
             if ev.kind == Kind::Custom(crate::attestation::ATTESTATION_KIND)
                 && ev.pubkey == *persona
-                && ev.tags.identifier() == Some(inner.cfg.app_id.as_str())
+                && ev.tags.identifier().as_deref() == Some(inner.cfg.app_id.as_str())
                 && ev.verify().is_ok()
             {
                 let id = ev.id.to_hex();
@@ -1948,7 +1948,7 @@ async fn retract_flow(
     }
     let event_ids: Vec<EventId> = ids
         .iter()
-        .filter_map(|h| EventId::from_hex(h).ok())
+        .filter_map(|h| crate::strict_hex::event_id(h))
         .collect();
     if event_ids.is_empty() {
         if check && looked == 0 {

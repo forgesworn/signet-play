@@ -16,7 +16,10 @@ use decented_signet::invite::{INVITE_RUMOR_KIND, open_invite};
 use decented_signet::relay::{Connector, FakeNetwork};
 use decented_signet::{InvitePayload, SignInEvent};
 use nostr::nips::nip44;
-use nostr::{Event, EventBuilder, Keys, Kind, Tag, Timestamp};
+use nostr::nips::nip59::GiftWrapBuilder;
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, Tag, Timestamp};
 use serde_json::{Value, json};
 use support::*;
 
@@ -108,7 +111,7 @@ fn attestation_parser_survives_garbage_and_mutations() {
     let persona = Keys::generate();
     let runtime = Keys::generate().public_key();
     let good = unsigned_attestation(APP_ID, &persona.public_key(), &runtime, now())
-        .sign_with_keys(&persona)
+        .finalize(&persona)
         .unwrap();
     let good_json = serde_json::to_string(&good).unwrap();
     assert!(verify_attestation(APP_ID, &good_json, &runtime, now()).is_ok());
@@ -161,18 +164,13 @@ fn attestation_parser_survives_garbage_and_mutations() {
             .collect();
         let ev = EventBuilder::new(Kind::Custom(30420), r.text())
             .tags(tags)
-            .sign_with_keys(&persona)
+            .finalize(&persona)
             .unwrap();
         let _ = verify_attestation_event(APP_ID, &ev, &runtime, now());
     }
 }
 
-fn wrap_with_rumor(
-    r: &mut Rng,
-    sender: &Keys,
-    to: &nostr::PublicKey,
-    rt: &tokio::runtime::Runtime,
-) -> Event {
+fn wrap_with_rumor(r: &mut Rng, sender: &Keys, to: &nostr::prelude::PublicKey) -> Event {
     let kind = if r.below(3) == 0 {
         1
     } else {
@@ -187,9 +185,9 @@ fn wrap_with_rumor(
         })
         .to_string(),
     };
-    let rumor = EventBuilder::new(Kind::Custom(kind), content).build(sender.public_key());
-    rt.block_on(EventBuilder::gift_wrap(sender, to, rumor, []))
-        .unwrap()
+    let rumor =
+        EventBuilder::new(Kind::Custom(kind), content).finalize_unsigned(sender.public_key());
+    GiftWrapBuilder::new(*to, rumor).finalize(sender).unwrap()
 }
 
 #[test]
@@ -213,11 +211,11 @@ fn invite_opener_survives_garbage() {
         };
         let ev = EventBuilder::new(Kind::GiftWrap, content)
             .tag(Tag::public_key(me.public_key()))
-            .sign_with_keys(&junk_key)
+            .finalize(&junk_key)
             .unwrap();
         assert!(rt.block_on(open_invite(&me, &ev, now())).is_err());
         // Well-formed wrap + seal, junk rumor.
-        let w = wrap_with_rumor(&mut r, &junk_key, &me.public_key(), &rt);
+        let w = wrap_with_rumor(&mut r, &junk_key, &me.public_key());
         assert!(rt.block_on(open_invite(&me, &w, now())).is_err());
     }
 }
@@ -256,7 +254,7 @@ fn contacts_wire_survives_garbage() {
         .unwrap();
         let content = if i % 3 == 0 { r.text() } else { ct };
         let ack = EventBuilder::new(Kind::Custom(21237), content.clone())
-            .sign_with_keys(&rail)
+            .finalize(&rail)
             .unwrap();
         assert!(decrypt_ack_event(&ack, &app, &challenge, &REQUESTED_CAPABILITIES).is_none());
         let env = json!({"v": 2, "k": content, "iv": r.text(), "ct": r.text(), "b": r.next()})
@@ -264,7 +262,7 @@ fn contacts_wire_survives_garbage() {
         let proj = EventBuilder::new(Kind::Custom(30078), if i % 2 == 0 { env } else { r.text() })
             .tag(Tag::identifier(projection_tag(&grant_id)))
             .custom_created_at(Timestamp::from(now()))
-            .sign_with_keys(&rail)
+            .finalize(&rail)
             .unwrap();
         assert!(open_projection(&proj, &grant).is_none());
         let _ = accept_projection(&[proj], &grant, None);
@@ -287,7 +285,7 @@ fn junk_on_the_wire_does_not_break_sign_in_or_the_inbox() {
     let si = s.sign_in();
     // Flood the app key with junk kind 24133 before the real reply.
     let uri = si.nostrconnect_uri().to_string();
-    let app = nostr::PublicKey::from_hex(
+    let app = nostr::prelude::PublicKey::from_hex(
         uri.trim_start_matches("nostrconnect://")
             .split('?')
             .next()
@@ -310,7 +308,7 @@ fn junk_on_the_wire_does_not_break_sign_in_or_the_inbox() {
         };
         let ev = EventBuilder::new(Kind::NostrConnect, content)
             .tag(Tag::public_key(app))
-            .sign_with_keys(&junk)
+            .finalize(&junk)
             .unwrap();
         relay.publish(&ev);
     }
@@ -324,9 +322,8 @@ fn junk_on_the_wire_does_not_break_sign_in_or_the_inbox() {
 
     // Junk gift wraps to our runtime key: nothing comes out, a real one still does.
     let inbox = s.inbox();
-    let rt = tokio::runtime::Runtime::new().unwrap();
     for _ in 0..50 {
-        let w = wrap_with_rumor(&mut r, &junk, &runtime.public_key(), &rt);
+        let w = wrap_with_rumor(&mut r, &junk, &runtime.public_key());
         relay.publish(&w);
     }
     std::thread::sleep(Duration::from_millis(300));
@@ -340,7 +337,7 @@ fn junk_on_the_wire_does_not_break_sign_in_or_the_inbox() {
         &other_rt.public_key(),
         now(),
     )
-    .sign_with_keys(&other_persona)
+    .finalize(&other_persona)
     .unwrap();
     // We have played with them, and added them as a friend.
     let book = s.played_with().unwrap();
@@ -358,6 +355,7 @@ fn junk_on_the_wire_does_not_break_sign_in_or_the_inbox() {
         code: "XYZNPQ".into(),
         expires_at: now() + 60,
     };
+    let rt = tokio::runtime::Runtime::new().unwrap();
     let wrap = rt
         .block_on(decented_signet::invite::wrap_invite(
             &other_rt,

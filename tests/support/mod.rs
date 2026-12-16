@@ -17,7 +17,8 @@ use decented_signet::contacts_wire::{
 use decented_signet::relay::{Connector, FakeNetwork, Relay, RelayMsg, Subscription};
 use decented_signet::{SignInEvent, Signet, SignetConfig};
 use nostr::nips::nip44;
-use nostr::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp, Url};
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp, Url};
 use serde_json::{Value, json};
 
 pub const RELAY: &str = "wss://relay.test";
@@ -175,7 +176,7 @@ fn nip46_reply(persona: &Keys, client: &PublicKey, body: Value) -> Event {
     .unwrap();
     EventBuilder::new(Kind::NostrConnect, ct)
         .tag(Tag::public_key(*client))
-        .sign_with_keys(persona)
+        .finalize(persona)
         .unwrap()
 }
 
@@ -213,7 +214,7 @@ impl FakeMySignet {
 
     fn serve(&self) {
         let mut sub = self.relay.subscribe(vec![
-            nostr::Filter::new()
+            nostr::prelude::Filter::new()
                 .kind(Kind::NostrConnect)
                 .pubkey(self.transport.public_key()),
         ]);
@@ -302,7 +303,6 @@ impl FakeMySignet {
                         let build = |content: &str| {
                             EventBuilder::new(Kind::Custom(kind), content)
                                 .tags(tags.clone())
-                                .allow_self_tagging()
                                 .custom_created_at(Timestamp::from(
                                     t["created_at"].as_u64().unwrap_or(0),
                                 ))
@@ -311,7 +311,7 @@ impl FakeMySignet {
                         match mode {
                             SignMode::Approve | SignMode::PrivatiseWhileSigning => {
                                 let ev = build(t["content"].as_str().unwrap_or(""))
-                                    .sign_with_keys(&persona)
+                                    .finalize(&persona)
                                     .unwrap();
                                 if mode == SignMode::PrivatiseWhileSigning {
                                     *public_profile.lock().unwrap() = Some(false);
@@ -324,12 +324,12 @@ impl FakeMySignet {
                             }
                             SignMode::Ignore => continue,
                             SignMode::Substitute => {
-                                let ev = build("something else").sign_with_keys(&persona).unwrap();
+                                let ev = build("something else").finalize(&persona).unwrap();
                                 json!({"id": id, "result": serde_json::to_string(&ev).unwrap()})
                             }
                             SignMode::WrongKey => {
                                 let ev = build(t["content"].as_str().unwrap_or(""))
-                                    .sign_with_keys(&Keys::generate())
+                                    .finalize(&Keys::generate())
                                     .unwrap();
                                 json!({"id": id, "result": serde_json::to_string(&ev).unwrap()})
                             }
@@ -391,7 +391,7 @@ impl FakeMySignet {
 /// Publish a kind 0 for `keys`.
 pub fn publish_profile(net: &FakeNetwork, keys: &Keys, content: &str) {
     let ev = EventBuilder::new(Kind::Metadata, content)
-        .sign_with_keys(keys)
+        .finalize(keys)
         .unwrap();
     assert!(net.hub(RELAY).publish(&ev));
 }
@@ -456,7 +456,7 @@ impl FakeRail {
             nip44::encrypt(eph.secret_key(), &app, ack.to_string(), nip44::Version::V2).unwrap();
         let ev = EventBuilder::new(Kind::Custom(21237), ct)
             .tag(Tag::public_key(app))
-            .sign_with_keys(&eph)
+            .finalize(&eph)
             .unwrap();
         net.connect(&[pairing_relay]).publish(&ev);
         FakeRail {
@@ -523,7 +523,7 @@ impl FakeRail {
         let ev = EventBuilder::new(Kind::Custom(30078), self.seal(&body.to_string()))
             .tag(Tag::identifier(projection_tag(&self.grant_id)))
             .custom_created_at(Timestamp::from(published_at))
-            .sign_with_keys(&self.rail)
+            .finalize(&self.rail)
             .unwrap();
         assert!(self.net.hub(&self.relay).publish(&ev));
     }
@@ -615,7 +615,7 @@ impl Relay for DropRelay {
             self.inner.publish(ev);
         }
     }
-    fn subscribe(&self, filters: Vec<nostr::Filter>) -> Subscription {
+    fn subscribe(&self, filters: Vec<nostr::prelude::Filter>) -> Subscription {
         self.inner.subscribe(filters)
     }
     fn urls(&self) -> Vec<String> {
@@ -841,7 +841,8 @@ pub fn serve_ws(net: FakeNetwork, rt: &tokio::runtime::Runtime) -> WsRelay {
                     };
                     match a.first().and_then(|v| v.as_str()) {
                         Some("EVENT") => {
-                            let Ok(ev) = serde_json::from_value::<nostr::Event>(a[1].clone())
+                            let Ok(ev) =
+                                serde_json::from_value::<nostr::prelude::Event>(a[1].clone())
                             else {
                                 continue;
                             };
@@ -850,7 +851,7 @@ pub fn serve_ws(net: FakeNetwork, rt: &tokio::runtime::Runtime) -> WsRelay {
                         }
                         Some("REQ") => {
                             let id = a[1].as_str().unwrap_or("").to_string();
-                            let filters: Vec<nostr::Filter> = a[2..]
+                            let filters: Vec<nostr::prelude::Filter> = a[2..]
                                 .iter()
                                 .filter_map(|f| serde_json::from_value(f.clone()).ok())
                                 .collect();
@@ -959,7 +960,7 @@ impl Relay for RedialRelay {
     fn publish(&self, ev: &Event) {
         self.inner.publish(ev)
     }
-    fn subscribe(&self, filters: Vec<nostr::Filter>) -> Subscription {
+    fn subscribe(&self, filters: Vec<nostr::prelude::Filter>) -> Subscription {
         self.inner.subscribe(filters)
     }
     fn urls(&self) -> Vec<String> {
