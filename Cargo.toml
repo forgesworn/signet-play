@@ -16,7 +16,7 @@ signet-nip46-client = { git = "https://github.com/forgesworn/signet-nip46-client
 fray-relay-client = { git = "https://github.com/forgesworn/fray-relay-client", rev = "60074b4e0d19cec804ebb230058e148da9f3e479" }
 aes-gcm = "0.11"
 base64 = "0.22"
-getrandom = "0.3"
+getrandom = "0.4"
 hex = "0.4"
 log = "0.4"
 nostr = { version = "=0.45.11", features = ["nip44", "nip59", "os-rng"] }
