@@ -14,8 +14,8 @@
 //! Tags: `d`=app id, `p`=runtime pubkey hex, `valid_from`, `valid_until`
 //! (unix secs), `v`=`1`, `role`=`player`, `expiration`. Content is empty.
 
-use nostr::prelude::{Event, EventBuilder, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
 use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{Event, EventBuilder, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
 
 pub const ATTESTATION_KIND: u16 = 30420;
 pub const ATTESTATION_VERSION: &str = "1";
@@ -114,14 +114,14 @@ pub fn unsigned_attestation(
 
 /// The runtime key an attestation names (its `p` tag), without verifying it.
 pub fn named_runtime(ev: &Event) -> Option<PublicKey> {
-    first_tag(ev, "p").and_then(|p| PublicKey::from_hex(p).ok())
+    first_tag(ev, "p").and_then(crate::strict_hex::public_key)
 }
 
 /// When the attestation event was made (`created_at`), from its JSON, without
 /// verifying it. Callers verify first; this orders two attestations of the
 /// same persona (a newer one wins).
 pub(crate) fn created_at_of(json: impl AsRef<[u8]>) -> Option<u64> {
-    let ev: Event = serde_json::from_slice(json.as_ref()).ok()?;
+    let ev = crate::strict_hex::event_bytes(json.as_ref())?;
     Some(ev.created_at.as_secs())
 }
 
@@ -203,8 +203,8 @@ pub fn needs_refresh(valid_until: u64, now: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nostr::prelude::Keys;
     use nostr::prelude::FinalizeEvent;
+    use nostr::prelude::Keys;
 
     const NOW: u64 = 1_800_000_000;
     const APP: &str = "testgame";
@@ -311,7 +311,9 @@ mod tests {
             verify_attestation_event(APP, &with_tags(&p, base(APP, "player", "2")), &rt, NOW),
             Err(AttestationError::BadVersion)
         );
-        let note = EventBuilder::new(Kind::TextNote, "hi").finalize(&p).unwrap();
+        let note = EventBuilder::new(Kind::TextNote, "hi")
+            .finalize(&p)
+            .unwrap();
         assert_eq!(
             verify_attestation_event(APP, &note, &rt, NOW),
             Err(AttestationError::BadKind)

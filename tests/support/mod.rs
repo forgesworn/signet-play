@@ -841,7 +841,8 @@ pub fn serve_ws(net: FakeNetwork, rt: &tokio::runtime::Runtime) -> WsRelay {
                     };
                     match a.first().and_then(|v| v.as_str()) {
                         Some("EVENT") => {
-                            let Ok(ev) = serde_json::from_value::<nostr::prelude::Event>(a[1].clone())
+                            let Ok(ev) =
+                                serde_json::from_value::<nostr::prelude::Event>(a[1].clone())
                             else {
                                 continue;
                             };

@@ -15,8 +15,8 @@ use decented_signet::relay::FakeNetwork;
 use decented_signet::{PermissionAsk, PermissionEvent, SignInEvent, Signet, SignetConfig};
 use nostr::nips::nip44;
 use nostr::prelude::FinalizeEvent;
-use nostr::prelude::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp, Url};
 use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp, Url};
 use serde_json::{Value, json};
 use support::*;
 

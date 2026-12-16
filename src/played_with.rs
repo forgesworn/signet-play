@@ -113,11 +113,11 @@ pub struct PlayedWithEntry {
 
 impl PlayedWithEntry {
     pub fn persona_key(&self) -> Option<PublicKey> {
-        PublicKey::from_hex(&self.persona).ok()
+        crate::strict_hex::public_key(&self.persona)
     }
 
     pub fn runtime_key(&self) -> Option<PublicKey> {
-        PublicKey::from_hex(&self.runtime).ok()
+        crate::strict_hex::public_key(&self.runtime)
     }
 
     /// Whether they are a friend (their invites are admitted).
@@ -744,8 +744,8 @@ impl PlayedWithBook {
 mod tests {
     use super::*;
     use crate::attestation::{VALIDITY_SECS, unsigned_attestation};
-    use nostr::prelude::Keys;
     use nostr::prelude::FinalizeEvent;
+    use nostr::prelude::Keys;
 
     const APP: &str = "testgame";
     const NOW: u64 = 1_800_000_000;

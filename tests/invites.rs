@@ -11,10 +11,10 @@ use decented_signet::attestation::unsigned_attestation;
 use decented_signet::invite::{INVITE_RUMOR_KIND, InviteBody, wrap_invite};
 use decented_signet::relay::{Connector, FakeNetwork};
 use decented_signet::{DEFAULT_RELAYS, Invite, InvitePayload, SignInEvent};
-use nostr::prelude::{EventBuilder, Keys, Kind, PublicKey};
-use nostr::prelude::FinalizeUnsignedEvent;
 use nostr::nips::nip59::GiftWrapBuilder;
 use nostr::prelude::FinalizeEvent;
+use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{EventBuilder, Keys, Kind, PublicKey};
 use serde_json::{Value, json};
 use support::*;
 
@@ -304,8 +304,7 @@ fn raw_wrap(
             serde_json::to_string(&body).unwrap(),
         )
         .finalize_unsigned(sender.public_key());
-        GiftWrapBuilder::new(*to, rumor).finalize(sender)
-            .unwrap()
+        GiftWrapBuilder::new(*to, rumor).finalize(sender).unwrap()
     }
 }
 

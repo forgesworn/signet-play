@@ -52,6 +52,7 @@ pub use fray_relay_client as relay;
 pub mod retract;
 mod signet;
 mod store;
+mod strict_hex;
 
 pub use attestation::{AttestationError, PersonaInfo, needs_refresh, verify_attestation};
 pub use contacts::{Contact, ContactBook, ContactsSync, PairingLinks, Tier};

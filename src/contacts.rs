@@ -275,7 +275,7 @@ pub fn verification_code(app: &PublicKey, challenge: &str, ack: &Ack) -> Option<
 // ─── Projection sync ────────────────────────────────────────────────────────
 
 pub fn projection_filter(grant: &Grant) -> Option<Filter> {
-    let rail = PublicKey::from_hex(&grant.rail_pubkey).ok()?;
+    let rail = crate::strict_hex::public_key(&grant.rail_pubkey)?;
     Some(
         Filter::new()
             .kind(Kind::Custom(PROJECTION_KIND))
@@ -298,7 +298,7 @@ pub fn open_projection(ev: &Event, grant: &Grant) -> Option<Projection> {
         return None;
     }
     let keys = grant.app_keys()?;
-    let rail = PublicKey::from_hex(&grant.rail_pubkey).ok()?;
+    let rail = crate::strict_hex::public_key(&grant.rail_pubkey)?;
     let body = open_vault_envelope_text(&ev.content, keys.secret_key(), &rail)?;
     let p = parse_projection(
         &body,
@@ -403,7 +403,7 @@ impl ContactBook {
                     .identities
                     .iter()
                     .flatten()
-                    .filter_map(|i| PublicKey::from_hex(&i.pubkey).ok())
+                    .filter_map(|i| crate::strict_hex::public_key(&i.pubkey))
                     .collect();
                 let tier = match c.effective_tier {
                     Some(wire::Tier::Kin) => Some(Tier::Kin),
@@ -529,8 +529,8 @@ pub(crate) mod tests {
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
     use base64::Engine;
-    use nostr::prelude::{EventBuilder, Tag, Timestamp};
     use nostr::prelude::FinalizeEvent;
+    use nostr::prelude::{EventBuilder, Tag, Timestamp};
     use serde_json::json;
 
     const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;

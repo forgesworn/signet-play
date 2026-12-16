@@ -13,8 +13,8 @@ use decented_signet::signin::{BAD_BUNKER, DECLINED, NO_ORIGIN, NO_SIGNER, WRONG_
 use decented_signet::{SignIn, SignInEvent, Signet};
 use nostr::nips::nip44;
 use nostr::prelude::FinalizeEvent;
-use nostr::prelude::{Event, EventBuilder, Keys, Kind, Tag, Timestamp, Url};
 use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, Tag, Timestamp, Url};
 use serde_json::{Value, json};
 use support::*;
 

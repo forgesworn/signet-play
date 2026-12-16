@@ -247,7 +247,7 @@ pub(crate) fn unwrap_for(session: &Keys, wrap: &Event) -> Option<(UnsignedEvent,
         return None;
     }
     let seal_json = nip44::decrypt(session.secret_key(), &wrap.pubkey, &wrap.content).ok()?;
-    let seal = Event::from_json(seal_json).ok()?;
+    let seal = crate::strict_hex::event_bytes(seal_json.as_bytes())?;
     if seal.kind != Kind::Seal
         || !seal.tags.is_empty()
         || seal.content.len() > MAX_WRAP_CONTENT
@@ -256,7 +256,7 @@ pub(crate) fn unwrap_for(session: &Keys, wrap: &Event) -> Option<(UnsignedEvent,
         return None;
     }
     let rumor_json = nip44::decrypt(session.secret_key(), &seal.pubkey, &seal.content).ok()?;
-    let rumor = UnsignedEvent::from_json(rumor_json).ok()?;
+    let rumor = crate::strict_hex::unsigned_event(&rumor_json)?;
     if rumor.pubkey != seal.pubkey {
         return None;
     }
@@ -345,7 +345,7 @@ pub fn judge(req: &Request, wrap: &Event, now: u64) -> Verdict {
     let Some(auth_json) = content.get("authEvent").filter(|v| v.is_object()) else {
         return Dropped("no auth event");
     };
-    let Ok(auth) = serde_json::from_value::<Event>(auth_json.clone()) else {
+    let Some(auth) = crate::strict_hex::event(auth_json) else {
         return Dropped("malformed auth event");
     };
     if auth.kind != Kind::Custom(AUTH_EVENT_KIND) {
@@ -405,10 +405,7 @@ pub fn judge(req: &Request, wrap: &Event, now: u64) -> Verdict {
                     Some(OnlinePlayResult::Declined)
                 }
                 Some("approved") => {
-                    let Some(event) = value
-                        .get("event")
-                        .and_then(|v| serde_json::from_value::<Event>(v.clone()).ok())
-                    else {
+                    let Some(event) = value.get("event").and_then(crate::strict_hex::event) else {
                         return Dropped("missing online statement");
                     };
                     let expected = crate::attestation::unsigned_attestation(

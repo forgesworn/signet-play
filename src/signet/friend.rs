@@ -36,8 +36,8 @@ use decented_invite::{
     sanitise_name, seal_hello,
 };
 use nostr::nips::nip59::{GiftWrapBuilder, UnwrappedGift};
-use nostr::prelude::{FinalizeEvent, FinalizeUnsignedEvent};
 use nostr::prelude::{Event, EventBuilder, EventId, Filter, Keys, Kind, PublicKey, Timestamp};
+use nostr::prelude::{FinalizeEvent, FinalizeUnsignedEvent};
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
@@ -405,7 +405,7 @@ pub(super) fn load(
         .iter()
         .filter_map(|r| {
             Some(PendingFriendLink {
-                to: PublicKey::from_hex(&r.to).ok()?,
+                to: crate::strict_hex::public_key(&r.to)?,
                 link: hex32(&r.link)?,
                 relays: clean_inbox_relays(&r.relays),
                 exp: r.exp,
@@ -447,7 +447,7 @@ pub(super) fn load(
         .iter()
         .filter_map(|r| {
             Some(Owed {
-                to: PublicKey::from_hex(&r.to).ok()?,
+                to: crate::strict_hex::public_key(&r.to)?,
                 link: hex32(&r.link)?,
                 relays: clean_inbox_relays(&r.relays),
                 exp: r.exp,

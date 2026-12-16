@@ -6,8 +6,10 @@
 
 use std::collections::BTreeSet;
 
-use nostr::prelude::{Event, EventBuilder, EventId, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
 use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{
+    Event, EventBuilder, EventId, Kind, PublicKey, Tag, Timestamp, UnsignedEvent,
+};
 
 /// The unsigned retraction of the events `ids`, for `persona` to sign.
 pub fn unsigned_retraction(persona: &PublicKey, ids: &[EventId], now: u64) -> UnsignedEvent {
@@ -45,8 +47,8 @@ pub fn is_clean_retraction(ev: &Event, persona: &PublicKey, ids: &[EventId]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nostr::prelude::Keys;
     use nostr::prelude::FinalizeEvent;
+    use nostr::prelude::Keys;
 
     fn ids(n: u8) -> Vec<EventId> {
         (0..n)

@@ -13,10 +13,10 @@ use decented_signet::{
     FRIEND_REPLY_RUMOR_KIND, FriendEvent, MAX_HELLOS_PER_LINK, MAX_HELLOS_PER_SENDER,
     MAX_LIVE_LINKS,
 };
-use nostr::prelude::{EventBuilder, Filter, Keys, Kind, Tag};
-use nostr::prelude::FinalizeUnsignedEvent;
 use nostr::nips::nip59::GiftWrapBuilder;
 use nostr::prelude::FinalizeEvent;
+use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{EventBuilder, Filter, Keys, Kind, Tag};
 use support::*;
 
 const T: Duration = Duration::from_secs(10);
@@ -270,9 +270,9 @@ fn a_reply_that_matches_no_pending_link_is_ignored_and_not_an_invite() {
             .finalize_unsigned(signer.public_key());
         let exp = Tag::parse(["expiration", &(now() + 3600).to_string()]).unwrap();
         GiftWrapBuilder::new(b.runtime.public_key(), rumor)
-        .extra_tags([exp])
-        .finalize(signer)
-        .unwrap()
+            .extra_tags([exp])
+            .finalize(signer)
+            .unwrap()
     };
     let a_att = a.s.attestation_json().unwrap();
     // 1. Sealed by another key, carrying A's genuine attestation (it binds A's key, not the signer).
@@ -303,12 +303,13 @@ fn a_reply_that_matches_no_pending_link_is_ignored_and_not_an_invite() {
 
 /// A gift wrap from `from`'s runtime key to `to`'s, with a rumor of `kind` and `content`.
 fn wrap_to(from: &Player, to: &Player, kind: u16, content: String) -> nostr::prelude::Event {
-    let rumor = EventBuilder::new(Kind::Custom(kind), content).finalize_unsigned(from.runtime.public_key());
+    let rumor =
+        EventBuilder::new(Kind::Custom(kind), content).finalize_unsigned(from.runtime.public_key());
     let exp = Tag::parse(["expiration", &(now() + 3600).to_string()]).unwrap();
     GiftWrapBuilder::new(to.runtime.public_key(), rumor)
-    .extra_tags([exp])
-    .finalize(&from.runtime)
-    .unwrap()
+        .extra_tags([exp])
+        .finalize(&from.runtime)
+        .unwrap()
 }
 
 #[test]

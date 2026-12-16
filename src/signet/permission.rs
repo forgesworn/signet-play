@@ -223,7 +223,7 @@ fn check_template(t: &UnsignedEvent, now: u64) -> Option<TemplateDetails> {
     }
     Some(TemplateDetails {
         app_id: d.to_string(),
-        runtime: PublicKey::from_hex(v("p")).ok()?,
+        runtime: crate::strict_hex::public_key(v("p"))?,
     })
 }
 
@@ -451,7 +451,7 @@ pub fn judge(req: &PermissionRequest, wrap: &Event, now: u64) -> PermissionVerdi
     if event_json.to_string().len() > MAX_ATTESTATION_LEN {
         return Dropped("event too large");
     }
-    let Ok(event) = serde_json::from_value::<Event>(event_json.clone()) else {
+    let Some(event) = crate::strict_hex::event(event_json) else {
         return Dropped("malformed event");
     };
     if event.as_json().len() > MAX_ATTESTATION_LEN {
@@ -482,10 +482,10 @@ pub fn judge(req: &PermissionRequest, wrap: &Event, now: u64) -> PermissionVerdi
 mod tests {
     use super::*;
     use crate::attestation::unsigned_attestation;
-    use nostr::prelude::{EventBuilder, Tag};
+    use nostr::nips::nip59::GiftWrapBuilder;
     use nostr::prelude::FinalizeEvent;
     use nostr::prelude::FinalizeUnsignedEvent;
-    use nostr::nips::nip59::GiftWrapBuilder;
+    use nostr::prelude::{EventBuilder, Tag};
 
     const ORIGIN: &str = "https://example.org";
     const APP: &str = "example-app";

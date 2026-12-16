@@ -1,8 +1,8 @@
 mod support;
 use decented_signet::relay::FakeNetwork;
 use decented_signet::sharing::{SharingApprovalEvent, SharingScope};
-use nostr::prelude::{EventBuilder, Keys, Kind};
 use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{EventBuilder, Keys, Kind};
 use serde_json::json;
 use std::time::Duration;
 use support::*;
@@ -112,7 +112,8 @@ fn only_explicitly_approved_public_personas_publish_and_retries_keep_the_event_i
         connects,
         "foreground status checks reuse the approved connection"
     );
-    let note = EventBuilder::new(Kind::TextNote, "A public result").finalize_unsigned(persona.public_key());
+    let note = EventBuilder::new(Kind::TextNote, "A public result")
+        .finalize_unsigned(persona.public_key());
     assert!(
         s.publish_public_result(SharingScope::Note, note.clone(), None)
             .wait(T)
@@ -142,7 +143,8 @@ fn only_explicitly_approved_public_personas_publish_and_retries_keep_the_event_i
     assert!(
         s.publish_public_result(
             SharingScope::Note,
-            EventBuilder::new(Kind::TextNote, "Private now").finalize_unsigned(persona.public_key()),
+            EventBuilder::new(Kind::TextNote, "Private now")
+                .finalize_unsigned(persona.public_key()),
             None
         )
         .wait(T)

@@ -10,8 +10,8 @@ use decented_signet::relay::FakeNetwork;
 use decented_signet::{
     DEFAULT_RELAYS, RelayOutcome, RetractEvent, RetractReport, Retraction, Signet,
 };
-use nostr::prelude::{Event, EventBuilder, EventId, Keys, Kind, Tag, Timestamp};
 use nostr::prelude::FinalizeEvent;
+use nostr::prelude::{Event, EventBuilder, EventId, Keys, Kind, Tag, Timestamp};
 use serde_json::json;
 use support::*;
 

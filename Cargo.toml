@@ -10,10 +10,10 @@ repository = "https://github.com/forgesworn/signet-play"
 
 [dependencies]
 decented-relays = { package = "fray-relays", git = "https://github.com/forgesworn/fray", rev = "4943413bb86a329c3ad9cc3180c02fd9186ef2ce" }
-decented-invite = { git = "https://github.com/forgesworn/friend-link-kit", rev = "84fd083bb190b01b19897cfb83a65a286b66b27f" }
+decented-invite = { git = "https://github.com/forgesworn/friend-link-kit", rev = "07cd029da9586a3b6d519786b999fb3470998262" }
 signet-contacts = { git = "https://github.com/forgesworn/signet-contacts-rs", rev = "e34025f6d4e1b9e1031c6d51f8d9a8bb037f2cf2" }
-signet-nip46-client = { git = "https://github.com/forgesworn/signet-nip46-client", rev = "e650cc8f1b2aeef5854dbc6e38033905710cd2a6" }
-fray-relay-client = { git = "https://github.com/forgesworn/fray-relay-client", rev = "7b44e961abba0fa3119fde3b0fac33bee591c074" }
+signet-nip46-client = { git = "https://github.com/forgesworn/signet-nip46-client", rev = "18a1573b25dc8f11424f1af7dc647eafb3e0e446" }
+fray-relay-client = { git = "https://github.com/forgesworn/fray-relay-client", rev = "60074b4e0d19cec804ebb230058e148da9f3e479" }
 aes-gcm = "0.11"
 base64 = "0.22"
 getrandom = "0.3"

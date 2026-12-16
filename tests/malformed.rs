@@ -16,10 +16,10 @@ use decented_signet::invite::{INVITE_RUMOR_KIND, open_invite};
 use decented_signet::relay::{Connector, FakeNetwork};
 use decented_signet::{InvitePayload, SignInEvent};
 use nostr::nips::nip44;
-use nostr::prelude::FinalizeEvent;
-use nostr::prelude::{Event, EventBuilder, Keys, Kind, Tag, Timestamp};
-use nostr::prelude::FinalizeUnsignedEvent;
 use nostr::nips::nip59::GiftWrapBuilder;
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::FinalizeUnsignedEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, Tag, Timestamp};
 use serde_json::{Value, json};
 use support::*;
 
@@ -170,11 +170,7 @@ fn attestation_parser_survives_garbage_and_mutations() {
     }
 }
 
-fn wrap_with_rumor(
-    r: &mut Rng,
-    sender: &Keys,
-    to: &nostr::prelude::PublicKey,
-) -> Event {
+fn wrap_with_rumor(r: &mut Rng, sender: &Keys, to: &nostr::prelude::PublicKey) -> Event {
     let kind = if r.below(3) == 0 {
         1
     } else {
@@ -189,9 +185,9 @@ fn wrap_with_rumor(
         })
         .to_string(),
     };
-    let rumor = EventBuilder::new(Kind::Custom(kind), content).finalize_unsigned(sender.public_key());
-    GiftWrapBuilder::new(*to, rumor).finalize(sender)
-        .unwrap()
+    let rumor =
+        EventBuilder::new(Kind::Custom(kind), content).finalize_unsigned(sender.public_key());
+    GiftWrapBuilder::new(*to, rumor).finalize(sender).unwrap()
 }
 
 #[test]

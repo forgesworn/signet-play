@@ -18,8 +18,8 @@
 //! else is dropped silently. A field in the payload can never name the sender.
 
 use nostr::nips::nip59::{GiftWrapBuilder, UnwrappedGift};
-use nostr::prelude::{FinalizeEvent, FinalizeUnsignedEvent};
 use nostr::prelude::{Event, EventBuilder, Filter, Keys, Kind, PublicKey, Tag, Timestamp};
+use nostr::prelude::{FinalizeEvent, FinalizeUnsignedEvent};
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::{AttestationError, verify_attestation};
@@ -247,8 +247,7 @@ pub(crate) async fn unwrap_for_us(
     if wrap.verify().is_err() {
         return Err(InviteError::NotAWrap);
     }
-    UnwrappedGift::from_gift_wrap(me, wrap)
-        .map_err(|_| InviteError::Undecryptable)
+    UnwrappedGift::from_gift_wrap(me, wrap).map_err(|_| InviteError::Undecryptable)
 }
 
 /// Read a game invite out of an unwrapped gift. Any other rumor kind (a
