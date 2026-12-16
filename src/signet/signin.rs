@@ -14,8 +14,7 @@
 
 use base64::Engine;
 use nostr::nips::nip44;
-use nostr::util::JsonUtil;
-use nostr::{Event, Keys, Kind, PublicKey, Timestamp, UnsignedEvent, Url};
+use nostr::prelude::{Event, Keys, Kind, PublicKey, Timestamp, UnsignedEvent, Url};
 use serde_json::Value;
 
 use crate::contacts_wire::sanitize_wire_text;
@@ -156,8 +155,8 @@ impl Request {
     }
 
     /// What to subscribe to: gift wraps addressed to the session key.
-    pub fn filter(&self) -> nostr::Filter {
-        nostr::Filter::new()
+    pub fn filter(&self) -> nostr::prelude::Filter {
+        nostr::prelude::Filter::new()
             .kind(Kind::GiftWrap)
             .pubkey(self.session.public_key())
             .since(Timestamp::from(

@@ -10,7 +10,7 @@ use std::time::Duration;
 use decented_signet::relay::{Connector, FakeNetwork, RelayMsg, SubStatus, WsConnector};
 use decented_signet::signin::RelayFailure;
 use decented_signet::{SignInEvent, Signet};
-use nostr::{Filter, Keys, Kind};
+use nostr::prelude::{Filter, Keys, Kind};
 use support::*;
 
 const T: Duration = Duration::from_secs(10);

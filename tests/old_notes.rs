@@ -10,7 +10,8 @@ use decented_signet::relay::FakeNetwork;
 use decented_signet::{
     DEFAULT_RELAYS, RelayOutcome, RetractEvent, RetractReport, Retraction, Signet,
 };
-use nostr::{Event, EventBuilder, EventId, Keys, Kind, Tag, Timestamp};
+use nostr::prelude::{Event, EventBuilder, EventId, Keys, Kind, Tag, Timestamp};
+use nostr::prelude::FinalizeEvent;
 use serde_json::json;
 use support::*;
 
@@ -63,7 +64,7 @@ fn tombstone_of(persona: &Keys) -> Event {
     EventBuilder::new(Kind::Custom(30420), "")
         .tag(Tag::parse(["d", APP_ID]).unwrap())
         .custom_created_at(Timestamp::from(now()))
-        .sign_with_keys(persona)
+        .finalize(persona)
         .unwrap()
 }
 
@@ -557,7 +558,7 @@ fn a_persona_with_only_a_journal_is_offered_and_its_note_is_found_on_the_relays(
     // unrelated note of the persona for another app.
     let other_app = EventBuilder::new(Kind::Custom(30420), "")
         .tag(Tag::parse(["d", "othergame"]).unwrap())
-        .sign_with_keys(&old.persona)
+        .finalize(&old.persona)
         .unwrap();
     net.hub(RELAY_B).publish(&old.tombstone);
     net.hub(RELAY_B).publish(&other_app);
@@ -644,7 +645,7 @@ fn a_looked_for_persona_with_nothing_out_there_is_done_without_a_signature() {
     // The old attestation has been taken down already (NIP-09).
     let cleanup = EventBuilder::new(Kind::EventDeletion, "")
         .tag(Tag::event(old.attestation.id))
-        .sign_with_keys(&old.persona)
+        .finalize(&old.persona)
         .unwrap();
     assert!(net.hub(RELAY).publish(&cleanup));
     let s = open_two_relays(&net, &old.dir, &old.runtime);
@@ -684,7 +685,7 @@ struct Refusing;
 
 impl decented_signet::relay::Relay for Refusing {
     fn publish(&self, _: &Event) {}
-    fn subscribe(&self, _: Vec<nostr::Filter>) -> decented_signet::relay::Subscription {
+    fn subscribe(&self, _: Vec<nostr::prelude::Filter>) -> decented_signet::relay::Subscription {
         let (tx, rx) = tokio::sync::mpsc::channel(4);
         let (_stx, srx) = tokio::sync::watch::channel(decented_signet::relay::SubStatus::Closed(
             "rate-limited: slow down".into(),

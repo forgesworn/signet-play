@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use decented_signet::relay::FakeNetwork;
 use decented_signet::{ContactsSync, PairingEvent, SignInEvent, Signet, SignetConfig};
-use nostr::Keys;
+use nostr::prelude::Keys;
 use serde_json::{Value, json};
 use support::*;
 

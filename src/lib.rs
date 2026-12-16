@@ -33,7 +33,7 @@
 //! The API is synchronous and never blocks: work runs on the crate's own tokio
 //! runtime; long operations hand back a handle with `poll()`.
 //! The persona key never reaches this crate; the runtime key is the caller's
-//! (`nostr::Keys`, the same key the transport uses).
+//! (`nostr::prelude::Keys`, the same key the transport uses).
 
 pub mod attestation;
 pub mod contacts;
@@ -110,7 +110,7 @@ pub use fray_relay_client::Task;
 /// anything else, e.g. a custom `game://signin` scheme, is dropped silently after
 /// approval (the pairing still completes over the relay). `None` omits it.
 pub fn mysignet_app_link(nostrconnect_uri: &str, callback: Option<&str>) -> String {
-    let mut url = nostr::Url::parse("https://mysignet.app/").expect("static URL");
+    let mut url = nostr::prelude::Url::parse("https://mysignet.app/").expect("static URL");
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("nostrconnect", nostrconnect_uri);
@@ -133,7 +133,7 @@ mod tests {
             "https://mysignet.app/?nostrconnect=nostrconnect%3A%2F%2Fab%3Frelay%3Dwss%253A"
         ));
         assert!(link.ends_with("&callback=twangthang%3A%2F%2Fsignin"));
-        let u = nostr::Url::parse(&link).unwrap();
+        let u = nostr::prelude::Url::parse(&link).unwrap();
         let got: Vec<(String, String)> =
             u.query_pairs().map(|(k, v)| (k.into(), v.into())).collect();
         assert_eq!(got[0], ("nostrconnect".into(), inner.into()));

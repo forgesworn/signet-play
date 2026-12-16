@@ -12,8 +12,9 @@ use decented_signet::relay::FakeNetwork;
 use decented_signet::signin::{BAD_BUNKER, DECLINED, NO_ORIGIN, NO_SIGNER, WRONG_PROFILE};
 use decented_signet::{SignIn, SignInEvent, Signet};
 use nostr::nips::nip44;
-use nostr::util::JsonUtil;
-use nostr::{Event, EventBuilder, Keys, Kind, Tag, Timestamp, Url};
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, Tag, Timestamp, Url};
+use nostr::prelude::FinalizeUnsignedEvent;
 use serde_json::{Value, json};
 use support::*;
 
@@ -85,7 +86,7 @@ struct Request {
     relay: String,
     challenge: String,
     origin: String,
-    session: nostr::PublicKey,
+    session: nostr::prelude::PublicKey,
 }
 
 fn parse_request(url: &str) -> Request {
@@ -105,7 +106,7 @@ fn parse_request(url: &str) -> Request {
         relay: q("relay"),
         challenge: q("challenge"),
         origin: q("origin"),
-        session: nostr::PublicKey::from_hex(&q("sessionPubkey")).unwrap(),
+        session: nostr::prelude::PublicKey::from_hex(&q("sessionPubkey")).unwrap(),
     }
 }
 
@@ -133,7 +134,7 @@ fn answer_on(net: &FakeNetwork, url: &str, a: &Answer, relay: &str) {
     let mut auth: Event = EventBuilder::new(Kind::Custom(a.auth_kind), "")
         .tags(auth_tags)
         .custom_created_at(Timestamp::from((t as i64 - a.auth_age) as u64))
-        .sign_with_keys(&a.persona)
+        .finalize(&a.persona)
         .unwrap();
     if a.tamper_auth {
         auth.content = "tampered".into();
@@ -203,7 +204,7 @@ fn answer_on(net: &FakeNetwork, url: &str, a: &Answer, relay: &str) {
             let event = EventBuilder::new(Kind::Custom(30420), "")
                 .tags(tags.into_iter().map(|x| Tag::parse(x).unwrap()))
                 .custom_created_at(Timestamp::from(t))
-                .sign_with_keys(&signing_key)
+                .finalize(&signing_key)
                 .unwrap();
             body["appPermission"] = if mode == "declined" {
                 json!({"v": 1, "permission": "online-play", "status": "declined"})
@@ -228,7 +229,7 @@ fn answer_on(net: &FakeNetwork, url: &str, a: &Answer, relay: &str) {
     let rumor = EventBuilder::new(Kind::Custom(a.rumor_kind), content)
         .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
         .custom_created_at(Timestamp::from((t as i64 - a.rumor_age) as u64))
-        .build(seal_key.public_key());
+        .finalize_unsigned(seal_key.public_key());
     let sealed = nip44::encrypt(
         seal_key.secret_key(),
         &req.session,
@@ -238,7 +239,7 @@ fn answer_on(net: &FakeNetwork, url: &str, a: &Answer, relay: &str) {
     .unwrap();
     let seal = EventBuilder::new(Kind::Seal, sealed)
         .custom_created_at(Timestamp::from(t - 9))
-        .sign_with_keys(&seal_key)
+        .finalize(&seal_key)
         .unwrap();
     let eph = Keys::generate();
     let wrapped = nip44::encrypt(
@@ -251,7 +252,7 @@ fn answer_on(net: &FakeNetwork, url: &str, a: &Answer, relay: &str) {
     let mut wrap = EventBuilder::new(Kind::GiftWrap, wrapped)
         .tag(Tag::public_key(req.session))
         .custom_created_at(Timestamp::from(t - 5))
-        .sign_with_keys(&eph)
+        .finalize(&eph)
         .unwrap();
     if a.tamper_wrap {
         wrap.content.push('x');
@@ -492,7 +493,7 @@ fn a_wrap_that_does_not_open_is_dropped() {
     answer(&net, si.app_link(), &bad); // refused by the relay: never delivered
     let junk = EventBuilder::new(Kind::GiftWrap, "not a seal")
         .tag(Tag::public_key(parse_request(si.app_link()).session))
-        .sign_with_keys(&Keys::generate())
+        .finalize(&Keys::generate())
         .unwrap();
     assert!(net.hub(RELAY).publish(&junk));
     std::thread::sleep(Duration::from_millis(150));

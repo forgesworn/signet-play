@@ -88,7 +88,7 @@ impl RuntimeKeys {
 }
 
 /// The hash a runtime key is remembered by.
-pub(crate) fn runtime_hash(runtime: &nostr::PublicKey) -> String {
+pub(crate) fn runtime_hash(runtime: &nostr::prelude::PublicKey) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(b"runtime-key");

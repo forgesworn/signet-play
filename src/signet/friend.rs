@@ -35,8 +35,9 @@ use decented_invite::{
     BACKDATE_MAX_SECS, FriendLink, Hello, LINK_TTL_DEFAULT, OpenedHello, Reply, open_hello,
     sanitise_name, seal_hello,
 };
-use nostr::nips::nip59::UnwrappedGift;
-use nostr::{Event, EventBuilder, EventId, Filter, Keys, Kind, PublicKey, Timestamp};
+use nostr::nips::nip59::{GiftWrapBuilder, UnwrappedGift};
+use nostr::prelude::{FinalizeEvent, FinalizeUnsignedEvent};
+use nostr::prelude::{Event, EventBuilder, EventId, Filter, Keys, Kind, PublicKey, Timestamp};
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
@@ -769,9 +770,10 @@ async fn deliver_owed(inner: &Arc<Inner>, o: &Owed) -> Result<(), String> {
     let exp = o.exp.max(unix_now() + 60);
     let rumor = EventBuilder::new(Kind::Custom(FRIEND_REPLY_RUMOR_KIND), content)
         .tag(expiration_tag(exp))
-        .build(inner.runtime_keys.public_key());
-    let wrap = EventBuilder::gift_wrap(&inner.runtime_keys, &o.to, rumor, [expiration_tag(exp)])
-        .await
+        .finalize_unsigned(inner.runtime_keys.public_key());
+    let wrap = GiftWrapBuilder::new(o.to, rumor)
+        .extra_tags([expiration_tag(exp)])
+        .finalize(&inner.runtime_keys)
         .map_err(|_| "Added, but the reply could not be sealed.".to_string())?;
     let sent = inner
         .connector

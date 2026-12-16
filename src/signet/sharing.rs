@@ -1,6 +1,6 @@
 //! Explicit public result sharing, separate from private play permissions.
 use super::*;
-use nostr::UnsignedEvent;
+use nostr::prelude::UnsignedEvent;
 
 pub(crate) const PROFILE_SESSION: &str = "public-profile-session.json";
 pub(crate) const NOTE_SESSION: &str = "public-note-session.json";

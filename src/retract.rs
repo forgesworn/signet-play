@@ -6,7 +6,8 @@
 
 use std::collections::BTreeSet;
 
-use nostr::{Event, EventBuilder, EventId, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
+use nostr::prelude::{Event, EventBuilder, EventId, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
+use nostr::prelude::FinalizeUnsignedEvent;
 
 /// The unsigned retraction of the events `ids`, for `persona` to sign.
 pub fn unsigned_retraction(persona: &PublicKey, ids: &[EventId], now: u64) -> UnsignedEvent {
@@ -17,7 +18,7 @@ pub fn unsigned_retraction(persona: &PublicKey, ids: &[EventId], now: u64) -> Un
     EventBuilder::new(Kind::EventDeletion, "")
         .tags(tags)
         .custom_created_at(Timestamp::from(now))
-        .build(*persona)
+        .finalize_unsigned(*persona)
 }
 
 /// Whether `ev` is exactly a retraction of `ids` by `persona`: kind 5, signed,
@@ -44,7 +45,8 @@ pub fn is_clean_retraction(ev: &Event, persona: &PublicKey, ids: &[EventId]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nostr::Keys;
+    use nostr::prelude::Keys;
+    use nostr::prelude::FinalizeEvent;
 
     fn ids(n: u8) -> Vec<EventId> {
         (0..n)
@@ -57,7 +59,7 @@ mod tests {
         let persona = Keys::generate();
         let want = ids(3);
         let ev = unsigned_retraction(&persona.public_key(), &want, 1_800_000_000)
-            .sign_with_keys(&persona)
+            .finalize(&persona)
             .unwrap();
         assert_eq!(ev.kind, Kind::EventDeletion);
         assert_eq!(ev.pubkey, persona.public_key());
@@ -75,7 +77,7 @@ mod tests {
     fn anything_else_is_not_a_clean_retraction() {
         let persona = Keys::generate();
         let want = ids(2);
-        let sign = |b: EventBuilder| b.sign_with_keys(&persona).unwrap();
+        let sign = |b: EventBuilder| b.finalize(&persona).unwrap();
         let e = |i: &EventId| Tag::parse(["e", i.to_hex().as_str()]).unwrap();
         // A `k` tag, an `a` tag, content, a missing or extra id, another author, another kind.
         let with_k = sign(EventBuilder::new(Kind::EventDeletion, "").tags([

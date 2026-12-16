@@ -14,7 +14,8 @@
 //! Tags: `d`=app id, `p`=runtime pubkey hex, `valid_from`, `valid_until`
 //! (unix secs), `v`=`1`, `role`=`player`, `expiration`. Content is empty.
 
-use nostr::{Event, EventBuilder, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
+use nostr::prelude::{Event, EventBuilder, Kind, PublicKey, Tag, Timestamp, UnsignedEvent};
+use nostr::prelude::FinalizeUnsignedEvent;
 
 pub const ATTESTATION_KIND: u16 = 30420;
 pub const ATTESTATION_VERSION: &str = "1";
@@ -108,7 +109,7 @@ pub fn unsigned_attestation(
             tag(["expiration", &until.to_string()]),
         ])
         .custom_created_at(Timestamp::from(now))
-        .build(*persona)
+        .finalize_unsigned(*persona)
 }
 
 /// The runtime key an attestation names (its `p` tag), without verifying it.
@@ -202,14 +203,15 @@ pub fn needs_refresh(valid_until: u64, now: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nostr::Keys;
+    use nostr::prelude::Keys;
+    use nostr::prelude::FinalizeEvent;
 
     const NOW: u64 = 1_800_000_000;
     const APP: &str = "testgame";
 
     fn minted(persona: &Keys, runtime: &PublicKey, now: u64) -> Event {
         unsigned_attestation(APP, &persona.public_key(), runtime, now)
-            .sign_with_keys(persona)
+            .finalize(persona)
             .unwrap()
     }
 
@@ -228,7 +230,7 @@ mod tests {
         assert_eq!(info.persona, persona.public_key());
         assert_eq!(info.runtime, runtime);
         assert_eq!(info.valid_until - info.valid_from, VALIDITY_SECS);
-        assert_eq!(ev.tags.identifier(), Some(APP));
+        assert_eq!(ev.tags.identifier().as_deref(), Some(APP));
         assert_eq!(
             first_tag(&ev, "expiration"),
             Some((NOW + VALIDITY_SECS).to_string().as_str())
@@ -268,7 +270,7 @@ mod tests {
         EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
             .tags(tags.into_iter().map(tag))
             .custom_created_at(Timestamp::from(NOW))
-            .sign_with_keys(persona)
+            .finalize(persona)
             .unwrap()
     }
 
@@ -309,7 +311,7 @@ mod tests {
             verify_attestation_event(APP, &with_tags(&p, base(APP, "player", "2")), &rt, NOW),
             Err(AttestationError::BadVersion)
         );
-        let note = EventBuilder::text_note("hi").sign_with_keys(&p).unwrap();
+        let note = EventBuilder::new(Kind::TextNote, "hi").finalize(&p).unwrap();
         assert_eq!(
             verify_attestation_event(APP, &note, &rt, NOW),
             Err(AttestationError::BadKind)

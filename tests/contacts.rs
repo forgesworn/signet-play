@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use decented_signet::relay::FakeNetwork;
 use decented_signet::{ContactsSync, PairingEvent, Tier};
-use nostr::Keys;
+use nostr::prelude::Keys;
 use serde_json::json;
 use support::*;
 

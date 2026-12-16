@@ -1,7 +1,8 @@
 mod support;
 use decented_signet::relay::FakeNetwork;
 use decented_signet::sharing::{SharingApprovalEvent, SharingScope};
-use nostr::{EventBuilder, Keys, Kind};
+use nostr::prelude::{EventBuilder, Keys, Kind};
+use nostr::prelude::FinalizeUnsignedEvent;
 use serde_json::json;
 use std::time::Duration;
 use support::*;
@@ -65,7 +66,7 @@ fn approve(
     loop {
         match wait_for(T, "sharing approval", || pending.poll()) {
             SharingApprovalEvent::OpenSigner(uri) => {
-                let url = nostr::Url::parse(&uri).unwrap();
+                let url = nostr::prelude::Url::parse(&uri).unwrap();
                 let perms = url
                     .query_pairs()
                     .find(|(k, _)| k == "perms")
@@ -111,7 +112,7 @@ fn only_explicitly_approved_public_personas_publish_and_retries_keep_the_event_i
         connects,
         "foreground status checks reuse the approved connection"
     );
-    let note = EventBuilder::text_note("A public result").build(persona.public_key());
+    let note = EventBuilder::new(Kind::TextNote, "A public result").finalize_unsigned(persona.public_key());
     assert!(
         s.publish_public_result(SharingScope::Note, note.clone(), None)
             .wait(T)
@@ -133,7 +134,7 @@ fn only_explicitly_approved_public_personas_publish_and_retries_keep_the_event_i
     assert_eq!(first.id, retry.id);
     assert_eq!(
         net.hub(RELAY)
-            .query(&[nostr::Filter::new().kind(Kind::TextNote)])
+            .query(&[nostr::prelude::Filter::new().kind(Kind::TextNote)])
             .len(),
         1
     );
@@ -141,7 +142,7 @@ fn only_explicitly_approved_public_personas_publish_and_retries_keep_the_event_i
     assert!(
         s.publish_public_result(
             SharingScope::Note,
-            EventBuilder::text_note("Private now").build(persona.public_key()),
+            EventBuilder::new(Kind::TextNote, "Private now").finalize_unsigned(persona.public_key()),
             None
         )
         .wait(T)
@@ -217,7 +218,7 @@ fn becoming_private_while_signing_or_a_substituted_signature_never_reaches_relay
         let result = s
             .publish_public_result(
                 SharingScope::Note,
-                EventBuilder::text_note("Result").build(persona.public_key()),
+                EventBuilder::new(Kind::TextNote, "Result").finalize_unsigned(persona.public_key()),
                 None,
             )
             .wait(T)
@@ -263,7 +264,7 @@ fn revoked_posting_permission_can_be_explicitly_approved_again_without_changing_
     approve(&s, &signer, SharingScope::Profile).unwrap();
     approve(&s, &signer, SharingScope::Note).unwrap();
     *signer.sign.lock().unwrap() = SignMode::PermissionRevoked;
-    let event = EventBuilder::text_note("Result").build(persona.public_key());
+    let event = EventBuilder::new(Kind::TextNote, "Result").finalize_unsigned(persona.public_key());
     assert!(
         s.publish_public_result(SharingScope::Note, event.clone(), None)
             .wait(T)
@@ -294,11 +295,10 @@ fn gamestr_scores_require_their_own_public_conditional_scope() {
     approve(&s, &signer, SharingScope::Note).unwrap();
     let score = EventBuilder::new(Kind::Custom(30762), "Score")
         .tags([
-            nostr::Tag::public_key(persona.public_key()),
-            nostr::Tag::identifier("test-score"),
+            nostr::prelude::Tag::public_key(persona.public_key()),
+            nostr::prelude::Tag::identifier("test-score"),
         ])
-        .allow_self_tagging()
-        .build(persona.public_key());
+        .finalize_unsigned(persona.public_key());
     assert!(
         s.publish_public_result(SharingScope::Score, score.clone(), None)
             .wait(T)

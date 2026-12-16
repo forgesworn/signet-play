@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use decented_signet::relay::FakeNetwork;
 use decented_signet::{SignInEvent, verify_attestation};
-use nostr::{Keys, Kind};
+use nostr::prelude::{Keys, Kind};
 use support::*;
 
 const T: Duration = Duration::from_secs(10);
@@ -71,10 +71,10 @@ fn sign_in_happy_path_persists_and_attests_without_publishing() {
     );
     assert!(
         net.hub(RELAY)
-            .query(&[nostr::Filter::new().kind(Kind::Custom(30420))])
+            .query(&[nostr::prelude::Filter::new().kind(Kind::Custom(30420))])
             .is_empty()
     );
-    let stored: nostr::Event =
+    let stored: nostr::prelude::Event =
         serde_json::from_slice(&std::fs::read(dir.join("signet/attestation.json")).unwrap())
             .unwrap();
     assert_eq!(stored.kind, Kind::Custom(30420));

@@ -12,7 +12,7 @@ use std::time::Duration;
 use decented_signet::{
     InvitePayload, PairingEvent, RetractEvent, SignInEvent, Signet, SignetConfig,
 };
-use nostr::{FromBech32, Keys, PublicKey, SecretKey, ToBech32};
+use nostr::prelude::{FromBech32, Keys, PublicKey, SecretKey, ToBech32};
 
 const LONG: Duration = Duration::from_secs(300);
 

@@ -25,7 +25,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use nostr::PublicKey;
+use nostr::prelude::PublicKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -205,7 +205,7 @@ pub fn valid_inbox_relay(url: &str) -> bool {
     if !url.to_ascii_lowercase().starts_with("wss://") {
         return false;
     }
-    match nostr::Url::parse(url) {
+    match nostr::prelude::Url::parse(url) {
         Ok(u) => {
             u.scheme() == "wss"
                 && u.host_str().is_some_and(|h| !h.is_empty())
@@ -744,7 +744,8 @@ impl PlayedWithBook {
 mod tests {
     use super::*;
     use crate::attestation::{VALIDITY_SECS, unsigned_attestation};
-    use nostr::Keys;
+    use nostr::prelude::Keys;
+    use nostr::prelude::FinalizeEvent;
 
     const APP: &str = "testgame";
     const NOW: u64 = 1_800_000_000;
@@ -775,7 +776,7 @@ mod tests {
                 &self.runtime.public_key(),
                 at,
             )
-            .sign_with_keys(&self.persona)
+            .finalize(&self.persona)
             .unwrap();
             serde_json::to_string(&ev).unwrap()
         }
@@ -891,7 +892,7 @@ mod tests {
             &g.runtime.public_key(),
             NOW,
         )
-        .sign_with_keys(&g.persona)
+        .finalize(&g.persona)
         .unwrap();
         assert_eq!(
             book.record(

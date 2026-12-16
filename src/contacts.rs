@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use nostr::{Event, EventId, Filter, Keys, Kind, PublicKey, ToBech32};
+use nostr::prelude::{Event, EventId, Filter, Keys, Kind, PublicKey, ToBech32};
 use serde::{Deserialize, Serialize};
 
 use crate::contacts_wire::constants::{
@@ -99,7 +99,7 @@ impl Grant {
     }
 
     pub fn app_keys(&self) -> Option<Keys> {
-        nostr::SecretKey::from_hex(&self.app_secret_hex)
+        nostr::prelude::SecretKey::from_hex(&self.app_secret_hex)
             .ok()
             .map(Keys::new)
     }
@@ -294,7 +294,7 @@ pub fn open_projection(ev: &Event, grant: &Grant) -> Option<Projection> {
     if ev.verify().is_err() {
         return None;
     }
-    if ev.tags.identifier() != Some(projection_tag(&grant.grant_id).as_str()) {
+    if ev.tags.identifier().as_deref() != Some(projection_tag(&grant.grant_id).as_str()) {
         return None;
     }
     let keys = grant.app_keys()?;
@@ -529,7 +529,8 @@ pub(crate) mod tests {
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
     use base64::Engine;
-    use nostr::{EventBuilder, Tag, Timestamp};
+    use nostr::prelude::{EventBuilder, Tag, Timestamp};
+    use nostr::prelude::FinalizeEvent;
     use serde_json::json;
 
     const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
@@ -610,7 +611,7 @@ pub(crate) mod tests {
         EventBuilder::new(Kind::Custom(PROJECTION_KIND), seal(body, &w.rail, &app))
             .tag(Tag::identifier(projection_tag(&w.grant.grant_id)))
             .custom_created_at(Timestamp::from(100))
-            .sign_with_keys(&w.rail)
+            .finalize(&w.rail)
             .unwrap()
     }
 
@@ -713,7 +714,7 @@ pub(crate) mod tests {
             ),
         )
         .tag(Tag::identifier(projection_tag(&w.grant.grant_id)))
-        .sign_with_keys(&impostor)
+        .finalize(&impostor)
         .unwrap();
         assert_eq!(
             accept_projection(&[forged], &w.grant, None),

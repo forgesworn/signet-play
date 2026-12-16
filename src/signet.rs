@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-use nostr::{Event, EventId, Filter, Keys, Kind, PublicKey};
+use nostr::prelude::{Event, EventId, Filter, Keys, Kind, PublicKey};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
@@ -1912,7 +1912,7 @@ async fn scan_for_old_notes(
         for ev in report.events {
             if ev.kind == Kind::Custom(crate::attestation::ATTESTATION_KIND)
                 && ev.pubkey == *persona
-                && ev.tags.identifier() == Some(inner.cfg.app_id.as_str())
+                && ev.tags.identifier().as_deref() == Some(inner.cfg.app_id.as_str())
                 && ev.verify().is_ok()
             {
                 let id = ev.id.to_hex();

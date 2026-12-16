@@ -14,8 +14,9 @@ use decented_signet::permission::{ALL_RELAYS_FAILED, NOT_SIGNED_IN, SIGNED_OUT_W
 use decented_signet::relay::FakeNetwork;
 use decented_signet::{PermissionAsk, PermissionEvent, SignInEvent, Signet, SignetConfig};
 use nostr::nips::nip44;
-use nostr::util::JsonUtil;
-use nostr::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp, Url};
+use nostr::prelude::FinalizeEvent;
+use nostr::prelude::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp, Url};
+use nostr::prelude::FinalizeUnsignedEvent;
 use serde_json::{Value, json};
 use support::*;
 
@@ -59,19 +60,19 @@ fn send_wrap(
     let rumor = EventBuilder::new(Kind::Custom(29999), content)
         .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
         .custom_created_at(Timestamp::from(t))
-        .build(author.public_key());
+        .finalize_unsigned(author.public_key());
     let sealed =
         nip44::encrypt(author.secret_key(), to, rumor.as_json(), nip44::Version::V2).unwrap();
     let seal = EventBuilder::new(Kind::Seal, sealed)
         .custom_created_at(Timestamp::from(t - 9))
-        .sign_with_keys(author)
+        .finalize(author)
         .unwrap();
     let eph = Keys::generate();
     let wrapped = nip44::encrypt(eph.secret_key(), to, seal.as_json(), nip44::Version::V2).unwrap();
     let wrap = EventBuilder::new(Kind::GiftWrap, wrapped)
         .tag(Tag::public_key(*to))
         .custom_created_at(Timestamp::from(t - 5))
-        .sign_with_keys(&eph)
+        .finalize(&eph)
         .unwrap();
     net.hub(relay).publish(&wrap);
 }
@@ -90,7 +91,7 @@ fn sign_in_no_bunker(net: &FakeNetwork, s: &Signet, persona: &Keys) {
             Tag::parse(["challenge".to_string(), challenge.clone()]).unwrap(),
             Tag::parse(["origin".to_string(), q(&link, "origin")]).unwrap(),
         ])
-        .sign_with_keys(persona)
+        .finalize(persona)
         .unwrap();
     let body = json!({"type": "signet-auth-response", "requestId": challenge, "authEvent": auth, "displayName": "Kid"});
     let session = PublicKey::from_hex(&q(&link, "sessionPubkey")).unwrap();
@@ -128,7 +129,7 @@ fn approve(net: &FakeNetwork, link: &str, persona: &Keys) {
     let tags: Vec<Vec<String>> = serde_json::from_value(t["tags"].clone()).unwrap();
     let event = EventBuilder::new(Kind::Custom(30420), "")
         .tags(tags.into_iter().map(|t| Tag::parse(t).unwrap()))
-        .sign_with_keys(persona)
+        .finalize(persona)
         .unwrap();
     let challenge = q(link, "challenge");
     let content = json!({"type": "signet-app-permission-response", "permission": "online-play", "challenge": challenge, "event": event});
