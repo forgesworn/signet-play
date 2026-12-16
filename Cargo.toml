@@ -10,13 +10,13 @@ repository = "https://github.com/forgesworn/signet-play"
 
 [dependencies]
 decented-relays = { package = "fray-relays", git = "https://github.com/forgesworn/fray", rev = "4943413bb86a329c3ad9cc3180c02fd9186ef2ce" }
-decented-invite = { git = "https://github.com/forgesworn/friend-link-kit", rev = "07cd029da9586a3b6d519786b999fb3470998262" }
-signet-contacts = { git = "https://github.com/forgesworn/signet-contacts-rs", rev = "e34025f6d4e1b9e1031c6d51f8d9a8bb037f2cf2" }
-signet-nip46-client = { git = "https://github.com/forgesworn/signet-nip46-client", rev = "18a1573b25dc8f11424f1af7dc647eafb3e0e446" }
-fray-relay-client = { git = "https://github.com/forgesworn/fray-relay-client", rev = "60074b4e0d19cec804ebb230058e148da9f3e479" }
+decented-invite = { git = "https://github.com/forgesworn/friend-link-kit", rev = "aca586d0842ae789cf46c08469a7e2b340e88df3" }
+signet-contacts = { git = "https://github.com/forgesworn/signet-contacts-rs", rev = "5c32eb7f1238b26059a418f2ffbf0da6c99505af" }
+signet-nip46-client = { git = "https://github.com/forgesworn/signet-nip46-client", rev = "f0be2eea8202387524587c6ba1d86d4ef6067291" }
+fray-relay-client = { git = "https://github.com/forgesworn/fray-relay-client", rev = "788d4084532f00b324e011e1da22d2b9d708f1ee" }
 aes-gcm = "0.11"
-base64 = "0.22"
-getrandom = "0.3"
+base64 = "0.23"
+getrandom = "0.4"
 hex = "0.4"
 log = "0.4"
 nostr = { version = "=0.45.11", features = ["nip44", "nip59", "os-rng"] }
@@ -30,4 +30,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 tokio = { version = "1", features = ["net"] }
 # The loopback websocket relay in tests/ws.rs.
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-tokio-tungstenite = { version = "0.26.2", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
